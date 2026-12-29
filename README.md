@@ -3,6 +3,7 @@
 單機放置型公會經營遊戲的 PWA 原型（TypeScript + Vite + React，無後端）。
 
 - 規格：[`docs/spec/`](docs/spec/)（V0.2，唯一依據）
+- 待決規則：[`docs/design/待決規則總表.md`](docs/design/待決規則總表.md)
 - 目前進度：M2 完成 → [實作報告](docs/reports/M2-實作報告.md)、[M3 交接](docs/reports/M2-交接至M3.md)（[M1 報告](docs/reports/M1-實作報告.md)）
 
 ## 指令
