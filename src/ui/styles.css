@@ -113,3 +113,11 @@ tr.locked { color: var(--muted); }
 dialog { width: min(28rem, calc(100vw - 2rem)); padding: 1.25rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 dialog::backdrop { background: rgb(0 0 0 / 0.6); }
 .dialog-body { display: grid; gap: 0.5rem; margin: 0.8rem 0 1.2rem; }
+
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0 0 0.4rem; font-size: 0.85rem; color: var(--muted); }
+select { max-width: 100%; }
+.facts { display: grid; gap: 0.2rem; }
+.facts > div { display: flex; gap: 0.8rem; }
+.facts dt { flex: none; width: 6em; color: var(--muted); }
+.facts dd { min-width: 0; overflow-wrap: anywhere; }

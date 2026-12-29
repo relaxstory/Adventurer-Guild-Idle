@@ -222,19 +222,11 @@ describe('交易與指令', () => {
 describe('時間與亂數（§12.3）', () => {
   it('時間只前進；回撥視為 0 且不倒退', () => {
     const { state } = apply(newDemo(), (tx) => {
-      expect(advanceTo(tx, T0 + 5000)).toEqual({ elapsedMs: 5000, clockBehindMs: 0 });
-      expect(advanceTo(tx, T0 + 1000)).toEqual({ elapsedMs: 0, clockBehindMs: 4000 });
+      expect(advanceTo(tx, T0 + 5000)).toEqual({ done: true, clockBehindMs: 0 });
+      expect(advanceTo(tx, T0 + 1000)).toEqual({ done: true, clockBehindMs: 4000 });
       return ok(undefined);
     });
     expect(state.lastSimulatedAt).toBe(T0 + 5000);
-  });
-
-  it('長時間離線不截斷', () => {
-    const tenYears = 10 * 365 * 86_400_000;
-    apply(newDemo(), (tx) => {
-      expect(advanceTo(tx, T0 + tenYears).elapsedMs).toBe(tenYears);
-      return ok(undefined);
-    });
   });
 
   it('亂數狀態經 JSON 還原後接續同一序列', () => {

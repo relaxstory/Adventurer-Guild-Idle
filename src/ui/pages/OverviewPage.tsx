@@ -1,7 +1,9 @@
 import { collectionProgress } from '../../domain/collection';
 import type { CollectionCategory } from '../../domain/collection';
+import { expPoolCapacity } from '../../domain/expPool';
 import { guildLevel, nextLevelThreshold } from '../../domain/guild';
 import { warehouseCapacity, warehouseUsedSlots } from '../../domain/warehouse';
+import { CommercialProgress } from '../components/CommercialProgress';
 import { Meter, Panel } from '../components/ui';
 import { useGame } from '../context';
 import { formatNumber, formatTime } from '../text';
@@ -22,11 +24,15 @@ export function OverviewPage() {
     <>
       <Panel title={`公會 Lv.${guildLevel(state.guildGp, config)}`} aside={levelNote && <span className="muted">{levelNote}</span>}>
         <Meter label="公會點數 GP" value={state.guildGp} max={next} />
-        <Meter label="共用經驗池" value={state.expPool} max={config.expPoolCapacities[state.upgrades.expPool] ?? null} />
+        <Meter label="共用經驗池" value={state.expPool} max={expPoolCapacity(state, config)} />
         <Meter label="倉庫格數" value={warehouseUsedSlots(state)} max={warehouseCapacity(state, config)} />
       </Panel>
       <Panel title="進行中的行動">
-        <p className="muted">目前沒有行動。商業行動與戰鬥會在後續開發階段開放。</p>
+        {state.commercial.length === 0 ? (
+          <p className="muted">目前沒有行動。可到「商業」頁派遣冒險者；戰鬥尚未開放。</p>
+        ) : (
+          state.commercial.map((action) => <CommercialProgress key={action.slot} action={action} />)
+        )}
       </Panel>
       <Panel title="收集進度">
         {categories.map(([category, label]) => {

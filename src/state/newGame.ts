@@ -24,6 +24,7 @@ export function createNewGame(content: ContentPack, now: number, seed: readonly 
     warehouse: {},
     lootBuffer: [],
     artifacts: [],
+    commercial: [],
     dungeonClears: {},
     collection: {},
     rng: createRng(seed),

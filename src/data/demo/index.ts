@@ -6,6 +6,7 @@ import { overrideParams, resolveConfig } from '../../domain/params';
 import type {
   AdventurerDef,
   ArtifactDef,
+  CommercialActionDef,
   ContentPack,
   DungeonDef,
   ItemDef,
@@ -20,6 +21,7 @@ const params = overrideParams(formalContent.params, {
   guildLevelThresholds: [50, 120, 250, 500],
   warehouseExpansionFirstCost: 100,
   warehouseExpansionCostStep: 50,
+  commercialSpeedPerPoint: 0.1,
 });
 
 const profile = (strength: number, intellect: number, skill: number, charm: number): StageProfile => ({
@@ -102,6 +104,16 @@ const dungeons: DungeonDef[] = [
   { id: 'demo_special_dungeon', name: '測試特殊地牢', kind: 'special', collectionGp: 50, description: '測試用特殊地牢。', clue: '測試工具頁可標記突破' },
 ];
 
+// 週期刻意設短，方便在畫面上觀察；正式週期、配方與 EXP 待決。
+const commercialActions: CommercialActionDef[] = [
+  { id: 'iron_mining', type: 'mining', name: '鐵礦開採', primaryStat: 'strength', baseDurationMs: 20_000, inputs: [], outputs: [{ itemId: 'iron_ore', count: 2 }], exp: 20, unlockCondition: null },
+  { id: 'copper_mining', type: 'mining', name: '銅礦開採', primaryStat: 'strength', baseDurationMs: 20_000, inputs: [], outputs: [{ itemId: 'copper_ore', count: 2 }], exp: 20, unlockCondition: null },
+  { id: 'silver_mining', type: 'mining', name: '銀礦開採', primaryStat: 'strength', baseDurationMs: 45_000, inputs: [], outputs: [{ itemId: 'silver_ore', count: 1 }], exp: 50, unlockCondition: { type: 'guildLevel', level: 2 } },
+  { id: 'herb_gathering', type: 'gathering', name: '林地採集', primaryStat: 'intellect', baseDurationMs: 30_000, inputs: [], outputs: [{ itemId: 'herb', count: 2 }, { itemId: 'mushroom', count: 1 }], exp: 30, unlockCondition: null },
+  { id: 'iron_smelting', type: 'smithing', name: '鐵錠冶煉', primaryStat: 'skill', baseDurationMs: 30_000, inputs: [{ itemId: 'iron_ore', count: 3 }], outputs: [{ itemId: 'iron_ingot', count: 1 }], exp: 40, unlockCondition: { type: 'collected', nodeId: 'item:iron_ore' } },
+  { id: 'sword_forging', type: 'smithing', name: '鐵劍鍛造', primaryStat: 'skill', baseDurationMs: 60_000, inputs: [{ itemId: 'iron_ingot', count: 2 }, { itemId: 'oak_plank', count: 1 }], outputs: [{ itemId: 'iron_sword', count: 1 }], exp: 100, unlockCondition: { type: 'hasAdventurer', adventurerId: 'albert_darkforge' } },
+];
+
 const byId = <T extends { id: string }>(defs: T[]): Map<string, T> => new Map(defs.map((d) => [d.id, d]));
 
 export const demoContent: ContentPack = {
@@ -112,5 +124,6 @@ export const demoContent: ContentPack = {
   items: byId(items),
   artifacts: byId(artifacts),
   dungeons: byId(dungeons),
+  commercialActions: byId(commercialActions),
   initialAdventurerIds: formalContent.initialAdventurerIds,
 };

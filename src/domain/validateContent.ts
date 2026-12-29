@@ -10,6 +10,7 @@ export function validateContent(content: ContentPack): string[] {
     item: content.items,
     artifact: content.artifacts,
     dungeon: content.dungeons,
+    commercial: content.commercialActions,
   };
 
   for (const [group, defs] of Object.entries(groups)) {
@@ -18,7 +19,7 @@ export function validateContent(content: ContentPack): string[] {
       if (key !== def.id) problems.push(`${where} 索引與 id 不符`);
       if (!ID_PATTERN.test(def.id) || def.id in Object.prototype) problems.push(`${where} id 格式不合法`);
       if (def.name.trim() === '') problems.push(`${where} 缺少名稱`);
-      if (def.clue.trim() === '') problems.push(`${where} 缺少圖鑑線索`);
+      if ('clue' in def && def.clue.trim() === '') problems.push(`${where} 缺少圖鑑線索`);
     }
   }
 
@@ -48,6 +49,21 @@ export function validateContent(content: ContentPack): string[] {
       problems.push(`${where} 基礎售價不合法`);
     }
     if (item.buyCondition) checkCondition(where, item.buyCondition);
+  }
+
+  for (const action of content.commercialActions.values()) {
+    const where = `commercial:${action.id}`;
+    if (!Number.isSafeInteger(action.baseDurationMs) || action.baseDurationMs <= 0) problems.push(`${where} 週期不合法`);
+    if (!Number.isSafeInteger(action.exp) || action.exp < 0) problems.push(`${where} EXP 不合法`);
+    if (action.outputs.length === 0) problems.push(`${where} 沒有產出`);
+    for (const stacks of [action.inputs, action.outputs]) {
+      if (new Set(stacks.map((s) => s.itemId)).size !== stacks.length) problems.push(`${where} 重複列出同一物品`);
+      for (const s of stacks) {
+        if (!content.items.has(s.itemId)) problems.push(`${where} 引用不存在的物品 ${s.itemId}`);
+        if (!Number.isSafeInteger(s.count) || s.count <= 0) problems.push(`${where} 物品數量不合法`);
+      }
+    }
+    if (action.unlockCondition) checkCondition(where, action.unlockCondition);
   }
 
   for (const dungeon of content.dungeons.values()) {

@@ -1,6 +1,6 @@
 import { itemNode } from '../domain/collection';
 import { STAGES } from '../domain/types';
-import type { GameState, UpgradeCounts } from '../domain/types';
+import type { CommercialAction, GameState, UpgradeCounts } from '../domain/types';
 
 type Obj = Record<string, unknown>;
 
@@ -19,6 +19,44 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const isPositive = (v: unknown): v is number => isCount(v) && v > 0;
 const isUint32 = (v: unknown): boolean => isCount(v) && v <= 0xffff_ffff;
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isStacks = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.every((s) => isObj(s) && typeof s.itemId === 'string' && isPositive(s.count)) &&
+  new Set(v.map((s: Obj) => s.itemId)).size === v.length;
+
+function isCommercialPhase(p: unknown): boolean {
+  if (!isObj(p)) return false;
+  switch (p.kind) {
+    case 'producing':
+      return (
+        isCount(p.startedAt) &&
+        isCount(p.endsAt) &&
+        p.endsAt > p.startedAt &&
+        isStacks(p.reserved) &&
+        isStacks(p.outputs) &&
+        isCount(p.exp) &&
+        typeof p.statTotal === 'number' &&
+        isObj(p.crewStages)
+      );
+    case 'waiting-space':
+      return isCount(p.since) && isStacks(p.outputs) && isCount(p.exp);
+    case 'waiting-start':
+      return isCount(p.since) && (p.reason === 'materials' || p.reason === 'unavailable');
+    default:
+      return false;
+  }
+}
+
+const isCommercialAction = (a: unknown): boolean =>
+  isObj(a) &&
+  isCount(a.slot) &&
+  typeof a.actionId === 'string' &&
+  isStrings(a.adventurerIds) &&
+  a.adventurerIds.length > 0 &&
+  isStrings(a.artifactIds) &&
+  isCommercialPhase(a.phase);
+
 const NODE_PATTERN = /^(item:[^:]+|adventurer:[^:]+:[NEL]|artifact:[^:]+|dungeon:[^:]+)$/;
 
 /**
@@ -53,22 +91,21 @@ export function validateState(raw: unknown): string[] {
   checkRecord('dungeonClears', isPositive);
   const collection = checkRecord('collection', (v) => isObj(v) && isCount(v.gp) && isCount(v.at));
 
-  // schema v1 尚無派遣活動，因此只接受待命；M2 加入活動時必須提升 schemaVersion。
+  // schema v2 只有待命與商業；加入戰鬥或商店駐派時必須提升 schemaVersion。
   const adventurers = checkRecord(
     'adventurers',
     (v) =>
-      isObj(v) && (STAGES as readonly unknown[]).includes(v.stage) && isObj(v.assignment) && v.assignment.kind === 'idle',
+      isObj(v) && (STAGES as readonly unknown[]).includes(v.stage) && isObj(v.assignment) && ['idle', 'commercial'].includes(v.assignment.kind as string),
   );
 
-  const { artifacts, lootBuffer, rng } = raw;
+  const { artifacts, commercial, lootBuffer, rng } = raw;
+  check(Array.isArray(commercial) && commercial.every(isCommercialAction), 'commercial 格式錯誤');
   check(
     Array.isArray(artifacts) && artifacts.every((a) => typeof a === 'string') && new Set(artifacts).size === artifacts.length,
     'artifacts 格式錯誤或重複',
   );
   check(
-    Array.isArray(lootBuffer) &&
-      lootBuffer.every((s) => isObj(s) && typeof s.itemId === 'string' && isPositive(s.count)) &&
-      new Set(lootBuffer.map((s: Obj) => s.itemId)).size === lootBuffer.length,
+    isStacks(lootBuffer),
     'lootBuffer 格式錯誤或重複',
   );
   check(Array.isArray(rng) && rng.length === 4 && rng.every(isUint32), 'rng 格式錯誤');
@@ -86,5 +123,21 @@ export function validateState(raw: unknown): string[] {
     const reached = STAGES.slice(0, STAGES.indexOf((value as GameState['adventurers'][string]).stage) + 1);
     for (const stage of reached) requireNode(`adventurer:${id}:${stage}`);
   }
+
+  // ── 派遣一致性：行動名單與冒險者狀態必須互相對應，且人員、神器、種類、欄位皆不重複 ──
+  const actions = commercial as CommercialAction[];
+  const unique = (values: unknown[]): boolean => new Set(values).size === values.length;
+  check(unique(actions.map((a) => a.slot)) && unique(actions.map((a) => a.actionId)), '商業行動欄位或種類重複');
+  check(unique(actions.flatMap((a) => a.artifactIds)), '神器重複配置');
+  check(actions.flatMap((a) => a.artifactIds).every((id) => (artifacts as string[]).includes(id)), '配置了未持有的神器');
+  const assigned = actions.flatMap((a) => a.adventurerIds.map((id) => `${id}@${a.slot}`));
+  const claimed = Object.entries(adventurers as GameState['adventurers']).flatMap(([id, a]) =>
+    a.assignment.kind === 'commercial' ? [`${id}@${a.assignment.slot}`] : [],
+  );
+  check(unique(assigned) && assigned.toSorted().join() === claimed.toSorted().join(), '派遣名單與冒險者狀態不一致');
+  check(
+    actions.every((a) => a.phase.kind !== 'producing' || a.phase.endsAt > (raw.lastSimulatedAt as number)),
+    '生產週期早於已結算時間',
+  );
   return problems;
 }

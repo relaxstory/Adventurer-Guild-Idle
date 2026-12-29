@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { GameSession, SaveStatus, SessionSnapshot } from '../app/session';
 import { registerPwa } from '../pwa/updates';
-import { ConfirmDialog } from './components/ui';
+import { ConfirmDialog, Meter } from './components/ui';
 import type { ConfirmRequest } from './components/ui';
 import { GameUiContext } from './context';
 import type { GameUi } from './context';
 import { downloadJson } from './download';
+import { AwayPanel } from './components/AwayPanel';
 import { AdventurersPage } from './pages/AdventurersPage';
 import { CollectionPage } from './pages/CollectionPage';
+import { CommercialPage } from './pages/CommercialPage';
 import { DemoPage } from './pages/DemoPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -17,6 +19,7 @@ import { formatNumber, formatTime, nodeName, ruleErrorText, saveErrorText } from
 const pages = [
   { id: 'overview', label: '總覽', Page: OverviewPage, demoOnly: false },
   { id: 'adventurers', label: '冒險者', Page: AdventurersPage, demoOnly: false },
+  { id: 'commercial', label: '商業', Page: CommercialPage, demoOnly: false },
   { id: 'warehouse', label: '倉庫', Page: WarehousePage, demoOnly: false },
   { id: 'collection', label: '圖鑑', Page: CollectionPage, demoOnly: false },
   { id: 'settings', label: '設定', Page: SettingsPage, demoOnly: false },
@@ -59,7 +62,7 @@ export function App({ session }: { session: GameSession }) {
       session.onEvents((events) => {
         for (const event of events) {
           if (event.type === 'collected') notify(`圖鑑登錄：${nodeName(content, event.nodeId)}，GP +${event.gp}`);
-          else notify(`公會升至 Lv.${event.to}`);
+          else if (event.type === 'guildLevelUp') notify(`公會升至 Lv.${event.to}`);
         }
       }),
     [session, content, notify],
@@ -135,6 +138,7 @@ export function App({ session }: { session: GameSession }) {
       <main>
         {running ? (
           <GameUiContext value={ui}>
+            {snapshot.away && <AwayPanel summary={snapshot.away} />}
             <Page />
           </GameUiContext>
         ) : (
@@ -185,6 +189,12 @@ function PhaseScreen({
     case 'booting':
     case 'running':
       return <p className="screen">讀取存檔並結算中…</p>;
+    case 'settling':
+      return (
+        <div className="screen">
+          <Meter label="離線進度結算中（%）" value={Math.floor(phase.progress * 100)} max={100} />
+        </div>
+      );
     case 'blocked':
       return (
         <div className="screen">

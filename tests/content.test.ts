@@ -25,6 +25,7 @@ describe('規格狀態邊界（§0.4、§14）', () => {
   it('正式資料不含測試內容：待決參數為 null，角色能力未填', () => {
     const undecided = Object.entries(formalParams).filter(([, p]) => p.status === 'undecided');
     expect(undecided.map(([k]) => k).toSorted()).toEqual([
+      'commercialSpeedPerPoint',
       'guildLevelThresholds',
       'initialGold',
       'warehouseExpansionCostStep',
@@ -33,7 +34,7 @@ describe('規格狀態邊界（§0.4、§14）', () => {
     ]);
     expect(undecided.every(([, p]) => p.value === null)).toBe(true);
     expect([...formalContent.adventurers.values()].every((a) => a.stages === null)).toBe(true);
-    expect(formalContent.items.size + formalContent.artifacts.size + formalContent.dungeons.size).toBe(0);
+    expect(formalContent.items.size + formalContent.artifacts.size + formalContent.dungeons.size + formalContent.commercialActions.size).toBe(0);
   });
 
   it('測試資料只覆寫待決參數，且皆標記為 demo', () => {

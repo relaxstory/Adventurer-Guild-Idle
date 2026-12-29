@@ -1,5 +1,5 @@
 import type { ParamStatus } from '../domain/params';
-import type { Attribute, ContentPack, ItemTag, NodeId, RuleErrorCode } from '../domain/types';
+import type { Attribute, CommercialType, Condition, ContentPack, ItemStack, ItemTag, NodeId, RuleErrorCode } from '../domain/types';
 import type { SaveErrorCode } from '../persistence/saveFile';
 
 export const ruleErrorText: Record<RuleErrorCode, string> = {
@@ -13,6 +13,17 @@ export const ruleErrorText: Record<RuleErrorCode, string> = {
   guild_level_too_low: '公會等級不足',
   demo_only: '僅限測試資料使用',
   not_ready: '結算或存檔處理中，請稍候',
+  slot_unavailable: '此欄位尚未開放',
+  slot_busy: '此欄位已有行動進行中',
+  slot_empty: '此欄位沒有行動',
+  action_running: '相同種類的行動已在進行中',
+  locked: '尚未達成解鎖條件',
+  invalid_crew: '人數不符：至少 1 人，且不可超過每項行動的上限',
+  adventurer_busy: '冒險者正在參與其他活動',
+  invalid_artifacts: '神器配置不符：未持有、重複或超過上限',
+  artifact_busy: '神器已配置於其他行動',
+  pending_output: '產出尚未入庫，請先騰出倉庫空位',
+  refund_blocked: '倉庫沒有空格可退還材料，請先騰出空位',
 };
 
 export const saveErrorText: Record<SaveErrorCode, string> = {
@@ -44,6 +55,48 @@ export const tagText: Record<ItemTag, string> = {
   consumable: '消耗品',
   special: '特殊',
 };
+
+export const commercialTypeText: Record<CommercialType, string> = {
+  mining: '採礦',
+  gathering: '採集',
+  smithing: '鍛造',
+};
+
+export const stacksText = (content: ContentPack, stacks: readonly ItemStack[]): string =>
+  stacks.map((s) => `${content.items.get(s.itemId)?.name ?? s.itemId} ×${formatNumber(s.count)}`).join('、') || '無';
+
+export function conditionText(content: ContentPack, condition: Condition): string {
+  switch (condition.type) {
+    case 'guildLevel':
+      return `公會 Lv.${condition.level}`;
+    case 'hasAdventurer':
+      return `擁有${content.adventurers.get(condition.adventurerId)?.name ?? condition.adventurerId}`;
+    case 'dungeonCleared':
+      return `突破${content.dungeons.get(condition.dungeonId)?.name ?? condition.dungeonId}`;
+    case 'collected':
+      return `圖鑑收集「${nodeName(content, condition.nodeId)}」`;
+    case 'all':
+      return condition.conditions.map((c) => conditionText(content, c)).join('且');
+    case 'any':
+      return condition.conditions.map((c) => conditionText(content, c)).join('或');
+  }
+}
+
+/** 60 秒以下顯示一位小數，其餘以時分秒表示。 */
+export function formatDuration(ms: number): string {
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} 秒`;
+  const total = Math.floor(ms / 1000);
+  const units: [number, string][] = [
+    [Math.floor(total / 86_400), '天'],
+    [Math.floor(total / 3600) % 24, '時'],
+    [Math.floor(total / 60) % 60, '分'],
+    [total % 60, '秒'],
+  ];
+  return units
+    .filter(([n]) => n > 0)
+    .map(([n, unit]) => `${n} ${unit}`)
+    .join(' ');
+}
 
 export const formatNumber = (n: number): string => n.toLocaleString('zh-TW');
 export const formatTime = (ms: number): string => new Date(ms).toLocaleString('zh-TW', { hour12: false });

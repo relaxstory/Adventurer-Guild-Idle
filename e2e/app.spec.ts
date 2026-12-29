@@ -57,7 +57,7 @@ test('N 階段冒險者可預覽 N／E／L，未升階者標示未生效', async
 
 test('各頁面沒有水平溢出，且主要按鈕達 44px', async ({ page }) => {
   await page.goto('/');
-  for (const name of ['總覽', '冒險者', '倉庫', '圖鑑', '設定', '測試']) {
+  for (const name of ['總覽', '冒險者', '商業', '倉庫', '圖鑑', '設定', '測試']) {
     await goTo(page, name);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `${name}水平溢出`).toBeLessThanOrEqual(0);
@@ -125,7 +125,9 @@ test('正式資料建置不含測試內容', async ({ page }) => {
   await page.goto('http://localhost:4174/');
   await expect(page.getByText('等級門檻尚未定案')).toBeVisible();
   await expect(page.getByText('測試資料版')).toHaveCount(0);
-  await expect(page.getByRole('navigation').getByRole('button')).toHaveCount(5);
+  await expect(page.getByRole('navigation').getByRole('button')).toHaveCount(6);
+  await goTo(page, '商業');
+  await expect(page.getByText('尚無正式商業行動資料')).toBeVisible();
   await goTo(page, '倉庫');
   await expect(page.getByText('擴建費用尚未定案')).toBeVisible();
   await expect(page.getByRole('button', { name: '擴建', exact: true })).toBeDisabled();
@@ -151,4 +153,51 @@ test('Service Worker 更新由玩家確認，更新後進度保留', async ({ pa
   } finally {
     await server.close();
   }
+});
+
+test('商業行動：派遣、線上產出、離線結算、停止', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-01T00:00:00Z') });
+  await page.goto('/');
+  await goTo(page, '商業');
+  await page.getByLabel('行動').selectOption('iron_mining');
+  await page.getByRole('button', { name: /艾伯特/ }).click();
+  await expect(page.getByText('週期 13.3 秒')).toBeVisible();
+  await page.getByRole('button', { name: '開始', exact: true }).click();
+  await expect(page.getByRole('progressbar', { name: '鐵礦開採' })).toBeVisible();
+  await expect(page.getByText('完成公會擴建後開放。')).toHaveCount(2);
+
+  await page.clock.runFor(14_000);
+  await goTo(page, '倉庫');
+  await expect(page.getByTestId('warehouse-items')).toContainText('×2');
+  await saved(page);
+
+  await page.clock.setSystemTime(new Date('2027-01-01T01:00:00Z'));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '離線結算' })).toBeVisible();
+  await expect(page.getByText('鐵礦開採：完成')).toBeVisible();
+  await page.getByRole('button', { name: '關閉' }).click();
+  await goTo(page, '倉庫');
+  await expect(page.getByTestId('warehouse-items')).toContainText('×540'); // floor(3600 秒 / 13.333 秒) × 2
+
+  await goTo(page, '商業');
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await page.getByRole('button', { name: '停止行動' }).click();
+  await expect(page.getByLabel('行動')).toBeVisible();
+});
+
+test('加工缺料時顯示原因，補足後自動開始', async ({ page }) => {
+  await page.goto('/');
+  await goTo(page, '測試');
+  await page.getByLabel('數量').fill('1');
+  await page.getByRole('button', { name: '入庫', exact: true }).click();
+  await goTo(page, '商業');
+  await page.getByLabel('行動').selectOption('iron_smelting');
+  await page.getByRole('button', { name: /萊利/ }).click();
+  await page.getByRole('button', { name: '開始', exact: true }).click();
+  await expect(page.getByText('材料不足，尚缺：鐵礦 ×2')).toBeVisible();
+  await goTo(page, '測試');
+  await page.getByLabel('數量').fill('2');
+  await page.getByRole('button', { name: '入庫', exact: true }).click();
+  await goTo(page, '商業');
+  await expect(page.getByRole('progressbar', { name: '鐵錠冶煉' })).toBeVisible();
 });

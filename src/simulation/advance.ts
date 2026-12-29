@@ -1,19 +1,59 @@
-import type { Tx } from '../domain/types';
+import { beginCycle, completeCycle, settleOutput } from '../domain/commercial';
+import type { CommercialAction, GameState, Tx } from '../domain/types';
 
 export interface AdvanceReport {
-  /** 本次結算的時間長度；時鐘回撥時為 0。 */
-  elapsedMs: number;
+  /** 是否已推進到目標時間；false 代表達到事件數上限，需再次呼叫。 */
+  done: boolean;
   /** 現在時間早於已結算時間的差距；正常為 0。 */
   clockBehindMs: number;
 }
 
+/** 最早的未處理事件；同時間以欄位編號小者優先（實作預設，線上與離線一致）。 */
+function nextEvent(state: GameState): { action: CommercialAction; at: number } | null {
+  let next: { action: CommercialAction; at: number } | null = null;
+  for (const action of state.commercial) {
+    if (action.phase.kind === 'producing' && (next === null || action.phase.endsAt < next.at)) {
+      next = { action, at: action.phase.endsAt };
+    }
+  }
+  return next;
+}
+
+export const nextEventTime = (state: GameState): number | null => nextEvent(state)?.at ?? null;
+
 /**
- * 將遊戲推進到目標時間。線上與離線都只透過此函式推進（§11.1）。
- * M1 尚無任何會隨時間產出的活動，因此只推進時間；M2 的事件排程應加在此處。
+ * 讓等待中的行動在資源允許時恢復：先將待結算產出全部入庫，再依欄位順序領料開工。
+ * 一項行動恢復可能帶動另一項（產出成為材料、扣料釋出空格），因此重複到沒有變化為止。
+ * 只在資源變動後呼叫，等待中的行動不需要輪詢事件。
  */
-export function advanceTo(tx: Tx, targetTime: number): AdvanceReport {
-  const diff = targetTime - tx.draft.lastSimulatedAt;
-  if (diff <= 0) return { elapsedMs: 0, clockBehindMs: -diff || 0 };
-  tx.draft.lastSimulatedAt = targetTime;
-  return { elapsedMs: diff, clockBehindMs: 0 };
+export function settleWaiting(tx: Tx): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const action of tx.draft.commercial) {
+      if (settleOutput(tx, action)) changed = true;
+    }
+    for (const action of tx.draft.commercial) {
+      if (action.phase.kind === 'waiting-start' && beginCycle(tx, action)) changed = true;
+    }
+  }
+}
+
+/**
+ * 將遊戲推進到目標時間，是線上與離線唯一的推進方式（§11.1）。
+ * 分成任意多段呼叫的結果與一次推進完全相同，因此可用 maxEvents 切成可中斷的批次。
+ */
+export function advanceTo(tx: Tx, targetTime: number, maxEvents = Infinity): AdvanceReport {
+  const { draft } = tx;
+  if (targetTime < draft.lastSimulatedAt) return { done: true, clockBehindMs: draft.lastSimulatedAt - targetTime };
+  for (let processed = 0; ; processed += 1) {
+    const event = nextEvent(draft);
+    if (event === null || event.at > targetTime) break;
+    if (processed >= maxEvents) return { done: false, clockBehindMs: 0 };
+    draft.lastSimulatedAt = event.at;
+    completeCycle(tx, event.action);
+    settleWaiting(tx);
+  }
+  draft.lastSimulatedAt = targetTime;
+  return { done: true, clockBehindMs: 0 };
 }

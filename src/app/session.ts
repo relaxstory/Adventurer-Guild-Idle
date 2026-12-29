@@ -1,11 +1,11 @@
+import { itemCount } from '../domain/warehouse';
 import { ok, fail } from '../domain/types';
-import type { ContentPack, GameEvent, GameState, Result, Tx } from '../domain/types';
+import type { ContentPack, GameEvent, GameState, Result } from '../domain/types';
 import { SaveError, parseSaveJson, readSaveFile, toSaveFile } from '../persistence/saveFile';
 import { RevisionConflictError } from '../persistence/saveRepository';
 import type { SaveRepository } from '../persistence/saveRepository';
-import { advanceTo } from '../simulation/advance';
-import type { AdvanceReport } from '../simulation/advance';
-import { runCommand, transact } from '../state/commands';
+import { advanceTo, nextEventTime } from '../simulation/advance';
+import { beginTx, runCommand, transact } from '../state/commands';
 import type { Command } from '../state/commands';
 import { createNewGame } from '../state/newGame';
 import type { WriterLock } from './writerLock';
@@ -13,6 +13,8 @@ import type { WriterLock } from './writerLock';
 export type Phase =
   | { kind: 'booting' }
   | { kind: 'blocked' } // 其他分頁正在使用
+  /** 事件量較大，分批結算中；progress 為 0～1。期間不接受任何操作（§11.2）。 */
+  | { kind: 'settling'; progress: number }
   | { kind: 'running' }
   | { kind: 'load-failed'; error: SaveError } // 存檔存在但無法讀取：絕不自動覆寫
   | { kind: 'storage-error'; message: string }
@@ -20,12 +22,75 @@ export type Phase =
 
 export type SaveStatus = { kind: 'saved'; at: number } | { kind: 'saving' } | { kind: 'error'; message: string };
 
+/** 重新開啟或久未開啟後的結算摘要；收益已入帳，僅供檢視（§11.2）。 */
+export interface AwaySummary {
+  from: number;
+  to: number;
+  expGained: number;
+  expWasted: number;
+  /** 行動 id → 完成週期數 */
+  cycles: Record<string, number>;
+  /** 物品 id → 淨增減 */
+  itemChanges: Record<string, number>;
+}
+
+interface Settled {
+  state: GameState;
+  /** 不含逐週期結算事件，僅供畫面提示。 */
+  events: GameEvent[];
+  clockBehindMs: number;
+  away: AwaySummary;
+}
+
+/** 每批最多處理的事件數；批次之間讓出主執行緒。只影響流暢度，不影響結果。 */
+const EVENTS_PER_BATCH = 20_000;
+/** 結算時間超過此長度才顯示離線摘要。 */
+const AWAY_SUMMARY_MS = 60_000;
+
+const yieldToBrowser = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** 逐批推進；每次 next() 處理一批並回報進度，全部完成後回傳結果。原狀態不會被修改。 */
+function* settleInBatches(from: GameState, content: ContentPack, target: number): Generator<number, Settled> {
+  const tx = beginTx(from, content);
+  const away: AwaySummary = {
+    from: from.lastSimulatedAt,
+    to: from.lastSimulatedAt,
+    expGained: 0,
+    expWasted: 0,
+    cycles: {},
+    itemChanges: {},
+  };
+  const events: GameEvent[] = [];
+  for (;;) {
+    const { done, clockBehindMs } = advanceTo(tx, target, EVENTS_PER_BATCH);
+    for (const event of tx.events.splice(0)) {
+      if (event.type !== 'commercialSettled') {
+        events.push(event);
+        continue;
+      }
+      away.cycles[event.actionId] = (away.cycles[event.actionId] ?? 0) + 1;
+      away.expGained += event.expGained;
+      away.expWasted += event.expWasted;
+    }
+    if (done) {
+      away.to = tx.draft.lastSimulatedAt;
+      for (const id of new Set([...Object.keys(from.warehouse), ...Object.keys(tx.draft.warehouse)])) {
+        const change = itemCount(tx.draft, id) - itemCount(from, id);
+        if (change !== 0) away.itemChanges[id] = change;
+      }
+      return { state: tx.draft, events, clockBehindMs, away };
+    }
+    yield (tx.draft.lastSimulatedAt - from.lastSimulatedAt) / (target - from.lastSimulatedAt);
+  }
+}
+
 export interface SessionSnapshot {
   phase: Phase;
   state: GameState | null;
   save: SaveStatus;
   /** 裝置時間早於存檔已結算時間的差距；0 為正常。 */
   clockBehindMs: number;
+  away: AwaySummary | null;
 }
 
 export interface SessionDeps {
@@ -50,6 +115,7 @@ export class GameSession {
     state: null,
     save: { kind: 'saving' },
     clockBehindMs: 0,
+    away: null,
   };
   private readonly listeners = new Set<() => void>();
   private readonly eventListeners = new Set<(events: GameEvent[]) => void>();
@@ -103,15 +169,26 @@ export class GameSession {
 
   /** 結算完成並寫入後才開放操作，重新整理也不會重複結算（§11.2、§12.3）。 */
   private async begin(loaded: GameState, backupPrevious: boolean): Promise<void> {
-    const { state, report } = this.advance(loaded);
-    await this.write(state, backupPrevious);
-    this.update({ phase: { kind: 'running' }, state, clockBehindMs: report.clockBehindMs });
+    const settled = await this.settle(loaded);
+    await this.write(settled.state, backupPrevious);
+    this.commit(settled, { away: null });
   }
 
-  private advance(from: GameState): { state: GameState; events: GameEvent[]; report: AdvanceReport } {
-    const result = transact(from, this.content, (tx: Tx) => ok(advanceTo(tx, this.deps.now())));
-    if (!result.ok) throw new Error(result.error); // advanceTo 不會失敗，僅為型別收斂
-    return { state: result.value.state, events: result.value.events, report: result.value.value };
+  /** 推進到現在；事件量大時分批執行並回報進度，不截斷離線時間。 */
+  private async settle(from: GameState): Promise<Settled> {
+    const batches = settleInBatches(from, this.content, this.deps.now());
+    for (;;) {
+      const step = batches.next();
+      if (step.done) return step.value;
+      this.update({ phase: { kind: 'settling', progress: step.value } });
+      await yieldToBrowser();
+    }
+  }
+
+  private commit({ state, events, clockBehindMs, away }: Settled, patch: Partial<SessionSnapshot> = {}): void {
+    const showAway = away.to - away.from >= AWAY_SUMMARY_MS && Object.keys(away.cycles).length > 0;
+    this.update({ phase: { kind: 'running' }, state, clockBehindMs, ...patch, ...(showAway ? { away } : {}) });
+    this.emit(events);
   }
 
   private get writable(): boolean {
@@ -121,13 +198,33 @@ export class GameSession {
   dispatch(command: Command): Result {
     const { state: before } = this.snapshot;
     if (!this.writable || !before) return fail('not_ready');
-    const advanced = this.advance(before);
-    const result = transact(advanced.state, this.content, (tx) => runCommand(tx, command));
+    // 指令必須作用在「現在」的狀態；若待處理事件太多，先轉為分批結算。
+    const step = settleInBatches(before, this.content, this.deps.now()).next();
+    if (!step.done) {
+      void this.sync();
+      return fail('not_ready');
+    }
+    const result = transact(step.value.state, this.content, (tx) => runCommand(tx, command));
     if (!result.ok) return result;
-    this.update({ state: result.value.state, clockBehindMs: advanced.report.clockBehindMs });
-    this.emit([...advanced.events, ...result.value.events]);
+    this.commit({ ...step.value, state: result.value.state, events: [...step.value.events, ...result.value.events] });
     void this.saveNow();
     return ok(undefined);
+  }
+
+  /** 有事件到期時更新畫面；不存檔，因為從上次存檔重新推進會得到相同結果。 */
+  tick(): void {
+    const { state } = this.snapshot;
+    if (!this.writable || !state) return;
+    const due = nextEventTime(state);
+    const now = this.deps.now();
+    if (due === null || due > now) return;
+    const step = settleInBatches(state, this.content, now).next();
+    if (step.done) this.commit(step.value);
+    else void this.sync();
+  }
+
+  dismissAway(): void {
+    this.update({ away: null });
   }
 
   private emit(events: GameEvent[]): void {
@@ -139,9 +236,9 @@ export class GameSession {
   async sync(): Promise<void> {
     const { state } = this.snapshot;
     if (!this.writable || !state) return;
-    const advanced = this.advance(state);
-    this.update({ state: advanced.state, clockBehindMs: advanced.report.clockBehindMs });
-    this.emit(advanced.events);
+    // 一批內可完成時必須同步提交；否則 await 期間進來的指令會被這份舊狀態蓋掉。
+    const step = settleInBatches(state, this.content, this.deps.now()).next();
+    this.commit(step.done ? step.value : await this.settle(state));
     await this.saveNow();
   }
 
@@ -205,13 +302,14 @@ export class GameSession {
   }
 
   private async replaceWith(next: GameState): Promise<void> {
-    const { kind } = this.snapshot.phase;
-    if (this.replacing || (kind !== 'running' && kind !== 'load-failed')) throw new Error('目前無法取代存檔');
+    const { phase } = this.snapshot;
+    if (this.replacing || (phase.kind !== 'running' && phase.kind !== 'load-failed')) throw new Error('目前無法取代存檔');
     this.replacing = true;
     try {
       await this.writeQueue;
       await this.begin(next, true);
     } catch (error) {
+      this.update({ phase }); // 結算期間可能已改為 settling，失敗時還原
       this.fail(error, null);
       throw error;
     } finally {

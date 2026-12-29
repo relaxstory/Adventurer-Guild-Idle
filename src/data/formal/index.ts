@@ -17,5 +17,6 @@ export const formalContent: ContentPack = {
   items: new Map(),
   artifacts: new Map(),
   dungeons: new Map(),
+  commercialActions: new Map(),
   initialAdventurerIds: adventurers.map((a) => a.id),
 };

@@ -24,6 +24,7 @@ export const formalParams: ParamSet = {
   commercialSlotCounts: { value: [1, 2, 3], status: 'decided', spec: '§2.2', label: '商業行動欄位' },
   commercialCrewSizes: { value: [1, 2, 3], status: 'decided', spec: '§2.2', label: '每項商業行動人數（共用）' },
   artifactSlotsPerAction: { value: 2, status: 'decided', spec: '§5.1', label: '每項行動神器上限' },
+  commercialSpeedPerPoint: { value: null, status: 'undecided', spec: '§6.5', label: '每點屬性的生產速度加成' },
   tavernOfferSizes: { value: [3, 4, 5], status: 'decided', spec: '§8.2', label: '酒館名單容量' },
 
   shopPrepMs: { value: HOUR_MS, status: 'decided', spec: '§10.2', label: '商店駐派準備時間（毫秒）' },

@@ -58,9 +58,15 @@ describe('存檔檔案', () => {
     expect(codeOf(() => readSaveFile({ ...file, state: { gold: -1 } }, 'demo'))).toBe('invalid_state');
   });
 
+  it('v1 存檔可升級並保留進度', () => {
+    const { commercial: _none, ...v1 } = apply(newDemo(), (tx) => depositItem(tx, 'iron_ore', 7)).state;
+    const file = { ...toSaveFile(newDemo(), 'demo', T0), schemaVersion: 1, state: v1 };
+    expect(readSaveFile(file, 'demo')).toMatchObject({ migratedFrom: 1, state: { ...v1, commercial: [] } });
+  });
+
   it('依序執行 schema 遷移，缺少步驟則拒絕', () => {
     const { gold, ...old } = newDemo();
-    const file = { ...toSaveFile(newDemo(), 'demo', T0), state: { ...old, coins: gold } };
+    const file = { ...toSaveFile(newDemo(), 'demo', T0), schemaVersion: 1, state: { ...old, coins: gold } };
     const migrations = {
       1: (s: unknown) => {
         const { coins, ...rest } = s as { coins: number };
@@ -208,5 +214,64 @@ describe('遊戲執行階段', () => {
   it('正式與測試存檔分開存放', async () => {
     (await openSession()).dispatch({ type: 'demo/grantGold', amount: 1 });
     expect(stateOf(await openSession(formalContent)).gold).toBe(0);
+  });
+
+  const mine = { type: 'commercial/start', slot: 0, actionId: 'iron_mining', adventurerIds: ['albert_darkforge'], artifactIds: [] } as const;
+
+  it('離線生產自動入帳一次，重新開啟不重複；摘要正確', async () => {
+    const first = await openSession();
+    first.dispatch(mine);
+    await first.sync();
+    clock = T0 + 13_333 * 100;
+    const session = await openSession();
+    expect(stateOf(session).warehouse.iron_ore).toBe(200);
+    expect(session.getSnapshot().away).toMatchObject({ cycles: { iron_mining: 100 }, expGained: 2000, itemChanges: { iron_ore: 200 } });
+    const again = await openSession();
+    expect(stateOf(again)).toEqual(stateOf(session));
+    expect(again.getSnapshot().away).toBeNull();
+  });
+
+  it('線上逐次更新與離線一次結算的終態相同', async () => {
+    const online = await openSession();
+    online.dispatch(mine);
+    await online.sync();
+    const file = online.exportJson();
+    for (let i = 0; i < 500; i += 1) {
+      clock += 700;
+      online.tick();
+    }
+    await online.sync();
+    const target = clock;
+    repository = new SaveRepository(`test-${dbCount}-offline`);
+    clock = T0;
+    const offline = await openSession();
+    await offline.importJson(file);
+    clock = target;
+    await offline.sync();
+    expect(stateOf(offline)).toEqual(stateOf(online));
+  });
+
+  it('同步期間送出的指令不會遺失', async () => {
+    const session = await openSession();
+    session.dispatch(mine);
+    clock += 20_000;
+    const syncing = session.sync();
+    expect(session.dispatch({ type: 'demo/grantGold', amount: 5 }).ok).toBe(true);
+    await syncing;
+    expect(stateOf(session).gold).toBe(1005);
+  });
+
+  it('大量事件分批結算：期間拒絕指令，完成後恢復', async () => {
+    const session = await openSession();
+    session.dispatch(mine);
+    clock += 13_333 * 50_000;
+    const phases: string[] = [];
+    session.subscribe(() => phases.push(session.getSnapshot().phase.kind));
+    expect(session.dispatch({ type: 'demo/grantGold', amount: 5 })).toMatchObject({ error: 'not_ready' });
+    expect(session.getSnapshot().phase.kind).toBe('settling');
+    while (session.getSnapshot().phase.kind === 'settling') await new Promise((r) => setTimeout(r, 1));
+    expect(phases.filter((k) => k === 'settling').length).toBeGreaterThanOrEqual(2);
+    expect(stateOf(session).warehouse.iron_ore).toBe(100_000);
+    expect(session.dispatch({ type: 'demo/grantGold', amount: 5 }).ok).toBe(true);
   });
 });

@@ -42,6 +42,8 @@ export interface GameConfig {
   commercialSlotCounts: readonly number[];
   commercialCrewSizes: readonly number[];
   artifactSlotsPerAction: number;
+  /** 對應屬性每 1 點提供的速度加成（0.1 = +10%）。 */
+  commercialSpeedPerPoint: number | null;
   tavernOfferSizes: readonly number[];
 
   shopPrepMs: number;

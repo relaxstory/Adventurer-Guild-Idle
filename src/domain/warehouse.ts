@@ -2,7 +2,7 @@ import { registerItem } from './collection';
 import { guildLevel } from './guild';
 import type { GameConfig } from './params';
 import { fail, ok } from './types';
-import type { GameState, Result, Tx } from './types';
+import type { GameState, ItemStack, Result, Tx } from './types';
 
 export const isPositiveCount = (n: number): boolean => Number.isSafeInteger(n) && n > 0;
 
@@ -33,6 +33,24 @@ export function depositItem(tx: Tx, itemId: string, count: number): Result {
   registerItem(tx, itemId);
   return ok(undefined);
 }
+
+/** 整批入庫：只要有一種放不下就全部不入庫，因此呼叫端可安全重試而不會重複發放。 */
+export function depositAll(tx: Tx, stacks: readonly ItemStack[]): Result {
+  const { draft, content } = tx;
+  const newKinds = stacks.filter((s) => itemCount(draft, s.itemId) === 0).length;
+  if (warehouseUsedSlots(draft) + newKinds > warehouseCapacity(draft, content.config) && newKinds > 0) {
+    return fail('warehouse_full');
+  }
+  for (const { itemId, count } of stacks) {
+    if (!content.items.has(itemId)) return fail('unknown_id');
+    if (!isPositiveCount(count) || !isPositiveCount(itemCount(draft, itemId) + count)) return fail('invalid_quantity');
+  }
+  for (const { itemId, count } of stacks) depositItem(tx, itemId, count);
+  return ok(undefined);
+}
+
+export const hasItems = (state: GameState, stacks: readonly ItemStack[]): boolean =>
+  stacks.every((s) => itemCount(state, s.itemId) >= s.count);
 
 /** 扣除物品；歸零時釋出格數。圖鑑與 GP 不受影響。 */
 export function withdrawItem(tx: Tx, itemId: string, count: number): Result {
