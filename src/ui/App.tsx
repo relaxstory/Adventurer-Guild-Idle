@@ -1,0 +1,255 @@
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { GameSession, SaveStatus, SessionSnapshot } from '../app/session';
+import { registerPwa } from '../pwa/updates';
+import { ConfirmDialog } from './components/ui';
+import type { ConfirmRequest } from './components/ui';
+import { GameUiContext } from './context';
+import type { GameUi } from './context';
+import { downloadJson } from './download';
+import { AdventurersPage } from './pages/AdventurersPage';
+import { CollectionPage } from './pages/CollectionPage';
+import { DemoPage } from './pages/DemoPage';
+import { OverviewPage } from './pages/OverviewPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { WarehousePage } from './pages/WarehousePage';
+import { formatNumber, formatTime, nodeName, ruleErrorText, saveErrorText } from './text';
+
+const pages = [
+  { id: 'overview', label: '總覽', Page: OverviewPage, demoOnly: false },
+  { id: 'adventurers', label: '冒險者', Page: AdventurersPage, demoOnly: false },
+  { id: 'warehouse', label: '倉庫', Page: WarehousePage, demoOnly: false },
+  { id: 'collection', label: '圖鑑', Page: CollectionPage, demoOnly: false },
+  { id: 'settings', label: '設定', Page: SettingsPage, demoOnly: false },
+  { id: 'demo', label: '測試', Page: DemoPage, demoOnly: true },
+] as const;
+
+interface Toast {
+  id: number;
+  text: string;
+  tone: 'info' | 'error';
+}
+
+const TOAST_MS = 4000;
+let lastToastId = 0;
+
+function saveText(save: SaveStatus): string {
+  if (save.kind === 'saving') return '存檔中…';
+  if (save.kind === 'error') return '存檔失敗';
+  return `已存檔 ${new Date(save.at).toLocaleTimeString('zh-TW', { hour12: false })}`;
+}
+
+export function App({ session }: { session: GameSession }) {
+  const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { content } = session;
+  const [pageId, setPageId] = useState<string>('overview');
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  /** 新版就緒時為套用函式，否則為 null。 */
+  const [applyUpdate, setApplyUpdate] = useState<(() => Promise<void>) | null>(null);
+
+  const notify = useCallback((text: string, tone: Toast['tone'] = 'info') => {
+    lastToastId += 1;
+    const id = lastToastId;
+    setToasts((list) => [...list.slice(-3), { id, text, tone }]);
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), TOAST_MS);
+  }, []);
+
+  useEffect(
+    () =>
+      session.onEvents((events) => {
+        for (const event of events) {
+          if (event.type === 'collected') notify(`圖鑑登錄：${nodeName(content, event.nodeId)}，GP +${event.gp}`);
+          else notify(`公會升至 Lv.${event.to}`);
+        }
+      }),
+    [session, content, notify],
+  );
+
+  useEffect(() => {
+    registerPwa({
+      onUpdateReady: (apply) => setApplyUpdate(() => apply),
+      onOfflineReady: () => notify('已可離線遊玩'),
+    });
+  }, [notify]);
+
+  const ui = useMemo<GameUi | null>(
+    () =>
+      snapshot.state && {
+        session,
+        content,
+        state: snapshot.state,
+        notify,
+        confirm: setConfirmRequest,
+        run: (command, successText) => {
+          const result = session.dispatch(command);
+          if (!result.ok) notify(ruleErrorText[result.error], 'error');
+          else if (successText) notify(successText);
+        },
+      },
+    [session, content, snapshot.state, notify],
+  );
+
+  const visiblePages = pages.filter((p) => !p.demoOnly || content.id === 'demo');
+  const Page = visiblePages.find((p) => p.id === pageId)?.Page ?? OverviewPage;
+  const running = snapshot.phase.kind === 'running' && ui !== null;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>冒險者公會</h1>
+        {running && (
+          <div className="topbar-stats">
+            <span className="num gold" data-testid="gold">
+              {formatNumber(ui.state.gold)} 金幣
+            </span>
+            <span className={snapshot.save.kind === 'error' ? 'save bad' : 'save'} data-testid="save-status" data-kind={snapshot.save.kind}>
+              {saveText(snapshot.save)}
+            </span>
+          </div>
+        )}
+      </header>
+
+      {content.id === 'demo' && <p className="banner demo">測試資料版：數值、物品與能力皆非正式內容</p>}
+      {applyUpdate && (
+        <div className="banner update" role="status">
+          <span>新版本已就緒，更新前會先存檔。</span>
+          <button
+            type="button"
+            onClick={() => void session.sync().then(applyUpdate)}
+          >
+            立即更新
+          </button>
+        </div>
+      )}
+      {running && snapshot.save.kind === 'error' && (
+        <p className="banner error" role="alert">
+          存檔失敗，將自動重試。請先到「設定」匯出存檔備份。（{snapshot.save.message}）
+        </p>
+      )}
+      {running && snapshot.clockBehindMs > 60_000 && (
+        <p className="banner error" role="alert">
+          裝置時間早於已結算時間（{formatTime(ui.state.lastSimulatedAt)}），追上之前不會產生新進度；現有進度不受影響。
+        </p>
+      )}
+
+      <main>
+        {running ? (
+          <GameUiContext value={ui}>
+            <Page />
+          </GameUiContext>
+        ) : (
+          <PhaseScreen snapshot={snapshot} session={session} confirm={setConfirmRequest} notify={notify} />
+        )}
+      </main>
+
+      {running && (
+        <nav className="tabs" aria-label="主要頁面">
+          {visiblePages.map((p) => (
+            <button key={p.id} type="button" aria-current={p.id === pageId ? 'page' : undefined} onClick={() => setPageId(p.id)}>
+              {p.label}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      <div className="toasts" role="status">
+        {toasts.map((t) => (
+          <p key={t.id} className={`toast ${t.tone}`}>
+            {t.text}
+          </p>
+        ))}
+      </div>
+      {confirmRequest && <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />}
+    </div>
+  );
+}
+
+function PhaseScreen({
+  snapshot,
+  session,
+  confirm,
+  notify,
+}: {
+  snapshot: SessionSnapshot;
+  session: GameSession;
+  confirm: (request: ConfirmRequest) => void;
+  notify: GameUi['notify'];
+}) {
+  const { phase } = snapshot;
+  const reload = (
+    <button type="button" className="primary" onClick={() => window.location.reload()}>
+      重新載入
+    </button>
+  );
+  switch (phase.kind) {
+    case 'booting':
+    case 'running':
+      return <p className="screen">讀取存檔並結算中…</p>;
+    case 'blocked':
+      return (
+        <div className="screen">
+          <h2>遊戲已在另一個分頁開啟</h2>
+          <p>為避免重複結算，同時只能有一個分頁進行遊戲。關閉另一個分頁後，這裡會自動繼續。</p>
+        </div>
+      );
+    case 'conflict':
+      return (
+        <div className="screen">
+          <h2>存檔已被其他分頁更新</h2>
+          <p>此分頁已停止存檔，以免覆蓋較新的進度。</p>
+          {reload}
+        </div>
+      );
+    case 'storage-error':
+      return (
+        <div className="screen">
+          <h2>無法使用瀏覽器儲存空間</h2>
+          <p>請確認未使用封鎖網站資料的模式，且裝置仍有可用空間。（{phase.message}）</p>
+          {reload}
+        </div>
+      );
+    case 'load-failed':
+      return (
+        <div className="screen">
+          <h2>無法讀取存檔</h2>
+          <p>{saveErrorText[phase.error.code]}。原始存檔未被更動，建議先匯出備份。</p>
+          {phase.error.details.length > 0 && (
+            <ul>
+              {phase.error.details.slice(0, 5).map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          )}
+          <div className="row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                session.exportStoredJson('current').then(
+                  (json) => json && downloadJson(json, 'raw'),
+                  () => notify('匯出失敗', 'error'),
+                );
+              }}
+            >
+              匯出原始存檔
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() =>
+                confirm({
+                  title: '重新開始遊戲？',
+                  body: <p>目前無法讀取的存檔會移至備份，並建立全新進度。</p>,
+                  confirmLabel: '重新開始',
+                  danger: true,
+                  onConfirm: () => void session.reset().catch(() => notify('重置失敗', 'error')),
+                })
+              }
+            >
+              重新開始
+            </button>
+          </div>
+        </div>
+      );
+  }
+}

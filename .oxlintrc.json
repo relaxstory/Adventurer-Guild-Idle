@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "plugins": ["typescript", "react", "import"],
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": "off",
+    "import/no-cycle": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/domain/**", "src/simulation/**", "src/state/**", "src/data/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "group": ["react", "react-dom", "idb", "**/ui/**", "**/app/**", "**/persistence/**", "**/pwa/**"],
+          "message": "規則核心不可依賴 UI、瀏覽器儲存或應用層。"
+        }] }],
+        "no-restricted-globals": ["error", "window", "document", "navigator", "indexedDB", "localStorage", "setTimeout", "setInterval"]
+      }
+    }
+  ]
+}

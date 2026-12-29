@@ -1,0 +1,212 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { GameSession } from '../src/app/session';
+import type { ContentPack, GameState } from '../src/domain/types';
+import { depositItem } from '../src/domain/warehouse';
+import { SaveError, parseSaveJson, readSaveFile, toSaveFile } from '../src/persistence/saveFile';
+import { RevisionConflictError, SaveRepository } from '../src/persistence/saveRepository';
+import { validateState } from '../src/persistence/validateState';
+import { SEED, T0, apply, demoContent, formalContent, newDemo } from './helpers';
+
+const codeOf = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof SaveError) return error.code;
+    throw error;
+  }
+  return 'no error';
+};
+
+let repository: SaveRepository;
+let clock: number;
+let dbCount = 0;
+
+beforeEach(() => {
+  dbCount += 1;
+  repository = new SaveRepository(`test-${dbCount}`);
+  clock = T0;
+});
+
+const openSession = async (content: ContentPack = demoContent): Promise<GameSession> => {
+  const session = new GameSession({
+    content,
+    repository,
+    lock: { acquire: async () => {} },
+    now: () => clock,
+    seed: () => SEED,
+  });
+  await session.start();
+  return session;
+};
+const stateOf = (session: GameSession): GameState => session.getSnapshot().state!;
+
+describe('存檔檔案', () => {
+  it('匯出後可完整還原', () => {
+    const state = apply(newDemo(), (tx) => depositItem(tx, 'iron_ore', 7)).state;
+    expect(parseSaveJson(JSON.stringify(toSaveFile(state, 'demo', T0)), 'demo').state).toEqual(state);
+  });
+
+  it('辨識各種無效檔案', () => {
+    const file = toSaveFile(newDemo(), 'demo', T0);
+    expect(codeOf(() => parseSaveJson('{oops', 'demo'))).toBe('not_json');
+    for (const raw of [null, 5, [], {}, { ...file, format: 'x' }, { ...file, schemaVersion: '1' }]) {
+      expect(codeOf(() => readSaveFile(raw, 'demo'))).toBe('not_a_save');
+    }
+    expect(codeOf(() => readSaveFile({ ...file, schemaVersion: 99 }, 'demo'))).toBe('newer_version');
+    expect(codeOf(() => readSaveFile(file, 'formal'))).toBe('wrong_pack');
+    expect(codeOf(() => readSaveFile({ ...file, state: { gold: -1 } }, 'demo'))).toBe('invalid_state');
+  });
+
+  it('依序執行 schema 遷移，缺少步驟則拒絕', () => {
+    const { gold, ...old } = newDemo();
+    const file = { ...toSaveFile(newDemo(), 'demo', T0), state: { ...old, coins: gold } };
+    const migrations = {
+      1: (s: unknown) => {
+        const { coins, ...rest } = s as { coins: number };
+        return { ...rest, money: coins };
+      },
+      2: (s: unknown) => {
+        const { money, ...rest } = s as { money: number };
+        return { ...rest, gold: money };
+      },
+    };
+    const result = readSaveFile(file, 'demo', { migrations, targetVersion: 3 });
+    expect(result).toMatchObject({ migratedFrom: 1, state: { gold: 1000 } });
+    expect(codeOf(() => readSaveFile(file, 'demo', { migrations: {}, targetVersion: 2 }))).toBe('migration_failed');
+  });
+});
+
+describe('狀態驗證', () => {
+  const broken: [string, (s: GameState) => void][] = [
+    ['負金幣', (s) => (s.gold = -1)],
+    ['非整數 EXP', (s) => (s.expPool = 1.5)],
+    ['GP 與登錄紀錄不符', (s) => (s.guildGp += 100)],
+    ['倉庫數量為 0', (s) => (s.warehouse.iron_ore = 0)],
+    ['持有物品卻未登錄圖鑑', (s) => (s.warehouse.herb = 1)],
+    ['階段與圖鑑不符', (s) => (s.adventurers.grace!.stage = 'L')],
+    ['重複神器', (s) => (s.artifacts = ['a', 'a'])],
+    ['亂數狀態錯誤', (s) => (s.rng = [1, 2, 3] as never)],
+    ['不存在的階段', (s) => (s.adventurers.grace!.stage = 'S' as never)],
+    ['缺少擴建欄位', (s) => (s.upgrades = {} as never)],
+  ];
+  it.each(broken)('拒絕%s', (_name, mutate) => {
+    const state = newDemo();
+    expect(validateState(state)).toEqual([]);
+    mutate(state);
+    expect(validateState(state)).not.toEqual([]);
+  });
+
+  it('保留不認得的內容 id，避免內容改版使存檔失效', () => {
+    const state = newDemo();
+    state.warehouse.removed_item = 3;
+    state.collection['item:removed_item'] = { gp: 1, at: T0 };
+    state.guildGp += 1;
+    expect(validateState(state)).toEqual([]);
+  });
+});
+
+describe('存檔庫', () => {
+  const file = () => toSaveFile(newDemo(), 'demo', T0);
+
+  it('版次不符時拒絕覆寫', async () => {
+    expect(await repository.write('demo', file(), 0)).toBe(1);
+    await expect(repository.write('demo', file(), 0)).rejects.toBeInstanceOf(RevisionConflictError);
+    expect((await repository.read('demo'))?.revision).toBe(1);
+  });
+
+  it('可在同一交易保留前一份備份', async () => {
+    await repository.write('demo', { ...file(), savedAt: 1 }, 0);
+    await repository.write('demo', { ...file(), savedAt: 2 }, 1, { backupPrevious: true });
+    expect((await repository.readBackup('demo'))?.file).toMatchObject({ savedAt: 1 });
+  });
+});
+
+describe('遊戲執行階段', () => {
+  it('指令後自動存檔，重新開啟可還原', async () => {
+    const session = await openSession();
+    expect(session.dispatch({ type: 'demo/depositItem', itemId: 'iron_ore', count: 3 }).ok).toBe(true);
+    await session.sync();
+    const reopened = await openSession();
+    expect(stateOf(reopened)).toEqual(stateOf(session));
+  });
+
+  it('連續指令不會遺失任何一筆', async () => {
+    const session = await openSession();
+    for (let i = 0; i < 20; i += 1) session.dispatch({ type: 'demo/grantGold', amount: 1 });
+    await session.sync();
+    expect(session.getSnapshot().save.kind).toBe('saved');
+    expect(stateOf(await openSession()).gold).toBe(1020);
+  });
+
+  it('重新開啟時結算時間並立即存檔；時鐘回撥不倒退', async () => {
+    await openSession();
+    clock = T0 + 86_400_000;
+    expect(stateOf(await openSession()).lastSimulatedAt).toBe(clock);
+    clock = T0;
+    const rolledBack = await openSession();
+    expect(stateOf(rolledBack).lastSimulatedAt).toBe(T0 + 86_400_000);
+    expect(rolledBack.getSnapshot().clockBehindMs).toBe(86_400_000);
+  });
+
+  it('損毀或較新版本的存檔不會被覆寫，重置後保留為備份', async () => {
+    const bad = { ...toSaveFile(newDemo(), 'demo', T0), schemaVersion: 99 };
+    await repository.write('demo', bad, 0);
+    const session = await openSession();
+    expect(session.getSnapshot().phase).toMatchObject({ kind: 'load-failed', error: { code: 'newer_version' } });
+    expect(session.dispatch({ type: 'warehouse/expand' })).toMatchObject({ error: 'not_ready' });
+    await session.sync();
+    expect((await repository.read('demo'))?.file).toEqual(bad);
+    await session.reset();
+    expect(session.getSnapshot().phase.kind).toBe('running');
+    expect((await repository.readBackup('demo'))?.file).toEqual(bad);
+  });
+
+  it('匯入取代進度；無效檔案不影響目前進度', async () => {
+    const session = await openSession();
+    const exported = session.exportJson();
+    session.dispatch({ type: 'demo/grantGold', amount: 500 });
+    await expect(session.importJson('{}')).rejects.toBeInstanceOf(SaveError);
+    expect(stateOf(session).gold).toBe(1500);
+    await session.importJson(exported);
+    expect(stateOf(session).gold).toBe(1000);
+    expect(stateOf(await openSession()).gold).toBe(1000);
+    expect(JSON.parse((await session.exportStoredJson('backup'))!).state.gold).toBe(1500);
+  });
+
+  it('匯入期間拒絕其他指令', async () => {
+    const session = await openSession();
+    const importing = session.importJson(session.exportJson());
+    expect(session.dispatch({ type: 'demo/grantGold', amount: 1 })).toMatchObject({ error: 'not_ready' });
+    await importing;
+    expect(session.dispatch({ type: 'demo/grantGold', amount: 1 }).ok).toBe(true);
+  });
+
+  it('偵測到其他寫入者時停止存檔', async () => {
+    const first = await openSession();
+    const second = await openSession();
+    second.dispatch({ type: 'demo/grantGold', amount: 7 });
+    await second.sync();
+    first.dispatch({ type: 'demo/grantGold', amount: 1 });
+    await first.sync();
+    expect(first.getSnapshot().phase.kind).toBe('conflict');
+    expect(stateOf(await openSession()).gold).toBe(1007);
+  });
+
+  it('寫入失敗會回報，之後可重試成功', async () => {
+    const session = await openSession();
+    const write = repository.write.bind(repository);
+    repository.write = async () => Promise.reject(new Error('空間不足'));
+    session.dispatch({ type: 'demo/grantGold', amount: 1 });
+    await session.sync();
+    expect(session.getSnapshot()).toMatchObject({ phase: { kind: 'running' }, save: { kind: 'error', message: '空間不足' } });
+    repository.write = write;
+    await session.sync();
+    expect(stateOf(await openSession()).gold).toBe(1001);
+  });
+
+  it('正式與測試存檔分開存放', async () => {
+    (await openSession()).dispatch({ type: 'demo/grantGold', amount: 1 });
+    expect(stateOf(await openSession(formalContent)).gold).toBe(0);
+  });
+});
