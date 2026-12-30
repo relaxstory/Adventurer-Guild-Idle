@@ -19,7 +19,7 @@ export function OverviewPage() {
   const { state, content } = useGame();
   const { config } = content;
   const next = nextLevelThreshold(state.guildGp, config);
-  const levelNote = config.guildLevelThresholds === null ? '等級門檻尚未定案' : next === null ? '已達目前最高等級' : null;
+  const levelNote = next === null ? '已達最高等級' : null;
   return (
     <>
       <Panel title={`公會 Lv.${guildLevel(state.guildGp, config)}`} aside={levelNote && <span className="muted">{levelNote}</span>}>

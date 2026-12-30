@@ -7,10 +7,10 @@ import {
   recordDungeonClear,
   registerAdventurerStage,
 } from '../src/domain/collection';
-import { guildLevel, meetsCondition, nextLevelThreshold } from '../src/domain/guild';
+import { guildLevel, guildThresholds, meetsCondition, nextLevelThreshold } from '../src/domain/guild';
 import { depositItem, expandWarehouse, warehouseCapacity, warehouseExpansionCost, warehouseUsedSlots, withdrawItem } from '../src/domain/warehouse';
 import { advanceTo } from '../src/simulation/advance';
-import { createRng, nextFloat } from '../src/simulation/rng';
+import { createRng, nextFloat } from '../src/domain/rng';
 import { runCommand, transact } from '../src/state/commands';
 import { createNewGame } from '../src/state/newGame';
 import { ok } from '../src/domain/types';
@@ -82,28 +82,21 @@ describe('正式倉庫（§9.1）', () => {
 
 describe('倉庫擴建（§9.5）', () => {
   it('費用線性遞增、每次 +1 格並精確扣款', () => {
-    let state: GameState = { ...newDemo(), gold: 450 };
+    let state: GameState = { ...newDemo(), gold: 1800 };
     const costs: (number | null)[] = [];
     for (let i = 0; i < 3; i += 1) {
       costs.push(warehouseExpansionCost(state, demoContent.config));
       state = apply(state, expandWarehouse).state;
     }
-    expect(costs).toEqual([100, 150, 200]);
+    expect(costs).toEqual([500, 600, 700]);
     expect(state.gold).toBe(0);
     expect(warehouseCapacity(state, demoContent.config)).toBe(23);
     expect(transact(state, demoContent, expandWarehouse)).toMatchObject({ error: 'insufficient_gold' });
   });
 
-  it('費用未定案時回報未設定，不自行假設', () => {
+  it('正式資料可直接擴建，沒有等級前置', () => {
     const state = createNewGame(formalContent, T0, SEED);
-    expect(transact(state, formalContent, expandWarehouse)).toMatchObject({ error: 'not_configured' });
-  });
-
-  it('等級前置為可調整參數', () => {
-    const content = withConfig({ warehouseExpansionRequiredLevel: 2 });
-    const run = (s: GameState) => transact(s, content, expandWarehouse);
-    expect(run(newDemo())).toMatchObject({ error: 'guild_level_too_low' });
-    expect(run({ ...newDemo(), guildGp: 50 }).ok).toBe(true);
+    expect(apply(state, expandWarehouse, formalContent).state).toMatchObject({ gold: 500, upgrades: { warehouse: 1 } });
   });
 });
 
@@ -150,7 +143,7 @@ describe('圖鑑與 GP（§7.1）', () => {
     }
     expect(state.guildGp).toBe(80);
     expect(state.dungeonClears).toEqual({ demo_special_dungeon: 2, demo_dungeon: 1 });
-    expect(collectionNodes(demoContent).dungeon).toEqual(['dungeon:demo_special_dungeon']);
+    expect(collectionNodes(demoContent).dungeon).toEqual(['dungeon:demo_special_dungeon', 'dungeon:demo_special_dungeon_b']);
   });
 
   it('調整 GP 參數不回溯已登錄的節點', () => {
@@ -160,26 +153,26 @@ describe('圖鑑與 GP（§7.1）', () => {
   });
 
   it('完成度以節點計算', () => {
-    expect(collectionProgress(newDemo(), demoContent, 'adventurer')).toEqual({ collected: 3, total: 15 });
+    expect(collectionProgress(newDemo(), demoContent, 'adventurer')).toEqual({ collected: 3, total: 27 });
   });
 });
 
-describe('公會等級（§7.2）', () => {
-  it('依累積總量換算，門檻值當下即升級', () => {
-    const { config } = demoContent; // 50, 120, 250, 500
-    expect([0, 49, 50, 119, 120, 9999].map((gp) => guildLevel(gp, config))).toEqual([1, 1, 2, 2, 3, 5]);
-    expect([0, 50, 500].map((gp) => nextLevelThreshold(gp, config))).toEqual([50, 120, null]);
+describe('公會等級（G-2）', () => {
+  const { config } = formalContent;
+
+  it('每級新增需求為上一級 1.5 倍並無條件進位，累積門檻與議定表一致', () => {
+    expect(guildThresholds(config)).toEqual([100, 250, 475, 813, 1320, 2081]);
+  });
+
+  it('依累積總量換算，門檻值當下即升級；Lv.7 後 GP 仍可累積', () => {
+    expect([0, 99, 100, 249, 250, 2080, 2081, 99_999].map((gp) => guildLevel(gp, config))).toEqual([1, 1, 2, 2, 3, 6, 7, 7]);
+    expect([0, 100, 2081].map((gp) => nextLevelThreshold(gp, config))).toEqual([100, 250, null]);
   });
 
   it('一次跨越多個門檻會直接到位，且 GP 保留', () => {
-    const { state, events } = apply(newDemo(), (tx) => obtainArtifact(tx, 'demo_artifact_a'));
-    expect(events).toContainEqual({ type: 'guildLevelUp', from: 1, to: 3 });
-    expect(state.guildGp).toBe(130);
-  });
-
-  it('門檻未定案時維持 Lv.1 且沒有下一級', () => {
-    expect(guildLevel(9999, formalContent.config)).toBe(1);
-    expect(nextLevelThreshold(0, formalContent.config)).toBeNull();
+    const { state, events } = apply(newDemo(), (tx) => recordDungeonClear(tx, 'demo_special_dungeon_b'));
+    expect(events).toContainEqual({ type: 'guildLevelUp', from: 1, to: 6 });
+    expect(state.guildGp).toBe(1530);
   });
 });
 

@@ -1,5 +1,5 @@
 import type { ParamStatus } from '../domain/params';
-import type { Attribute, CommercialType, Condition, ContentPack, ItemStack, ItemTag, NodeId, RuleErrorCode } from '../domain/types';
+import type { Attribute, CommercialType, Condition, ContentPack, ItemStack, ItemTag, NodeId, RuleErrorCode, ShopSkill } from '../domain/types';
 import type { SaveErrorCode } from '../persistence/saveFile';
 
 export const ruleErrorText: Record<RuleErrorCode, string> = {
@@ -22,8 +22,18 @@ export const ruleErrorText: Record<RuleErrorCode, string> = {
   adventurer_busy: '冒險者正在參與其他活動',
   invalid_artifacts: '神器配置不符：未持有、重複或超過上限',
   artifact_busy: '神器已配置於其他行動',
-  pending_output: '產出尚未入庫，請先騰出倉庫空位',
-  refund_blocked: '倉庫沒有空格可退還材料，請先騰出空位',
+  pending_output: '產出尚未入庫，停止前需確認捨棄',
+  refund_blocked: '部分材料放不回倉庫，停止前需確認捨棄',
+  stale_request: '狀態已改變，請重新確認',
+  insufficient_exp: '經驗不足',
+  max_stage: '已達最高階段',
+  max_tier: '已完成所有擴建',
+  not_unlocked: '尚未完成對應的公會擴建',
+  not_sellable: '此物品無法出售',
+  not_buyable: '此物品無法購買',
+  price_changed: '價格已變動，請重新確認',
+  no_candidates: '目前沒有可招募的冒險者',
+  not_offered: '此冒險者不在目前名單中',
 };
 
 export const saveErrorText: Record<SaveErrorCode, string> = {
@@ -61,6 +71,13 @@ export const commercialTypeText: Record<CommercialType, string> = {
   gathering: '採集',
   smithing: '鍛造',
 };
+
+export function shopSkillText(content: ContentPack, skill: ShopSkill): string {
+  const effect = skill.kind === 'sellBonus' ? `售價 +${skill.percent}%` : `買價 −${skill.percent}%`;
+  if (skill.filter === null) return effect;
+  const targets = [...skill.filter.itemIds.map((id) => content.items.get(id)?.name ?? id), ...skill.filter.tags.map((t) => tagText[t])];
+  return `${targets.join('、')}${effect}`;
+}
 
 export const stacksText = (content: ContentPack, stacks: readonly ItemStack[]): string =>
   stacks.map((s) => `${content.items.get(s.itemId)?.name ?? s.itemId} ×${formatNumber(s.count)}`).join('、') || '無';

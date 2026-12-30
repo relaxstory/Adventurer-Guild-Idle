@@ -19,7 +19,11 @@ function nextEvent(state: GameState): { action: CommercialAction; at: number } |
   return next;
 }
 
-export const nextEventTime = (state: GameState): number | null => nextEvent(state)?.at ?? null;
+/** 下一個需要更新畫面的時間：生產週期完成或商店準備完成。 */
+export function nextEventTime(state: GameState): number | null {
+  const times = [nextEvent(state)?.at, state.shop?.readyAt].filter((t) => t !== undefined && t > state.lastSimulatedAt);
+  return times.length > 0 ? Math.min(...(times as number[])) : null;
+}
 
 /**
  * 讓等待中的行動在資源允許時恢復：先將待結算產出全部入庫，再依欄位順序領料開工。

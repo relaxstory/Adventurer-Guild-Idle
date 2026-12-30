@@ -1,4 +1,5 @@
 import { itemCount } from '../domain/warehouse';
+import { initializeTavern } from '../domain/tavern';
 import { ok, fail } from '../domain/types';
 import type { ContentPack, GameEvent, GameState, Result } from '../domain/types';
 import { SaveError, parseSaveJson, readSaveFile, toSaveFile } from '../persistence/saveFile';
@@ -169,7 +170,8 @@ export class GameSession {
 
   /** 結算完成並寫入後才開放操作，重新整理也不會重複結算（§11.2、§12.3）。 */
   private async begin(loaded: GameState, backupPrevious: boolean): Promise<void> {
-    const settled = await this.settle(loaded);
+    const ready = transact(loaded, this.content, (tx) => ok(initializeTavern(tx)));
+    const settled = await this.settle(ready.ok ? ready.value.state : loaded);
     await this.write(settled.state, backupPrevious);
     this.commit(settled, { away: null });
   }

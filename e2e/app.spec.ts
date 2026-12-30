@@ -3,8 +3,18 @@ import type { Page } from '@playwright/test';
 import { appendFile, cp, readFile } from 'node:fs/promises';
 import { preview } from 'vite';
 
-const goTo = (page: Page, name: string) =>
-  page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+/** 手機版的次要頁面收在「更多」裡。 */
+const goTo = async (page: Page, name: string) => {
+  const nav = page.getByRole('navigation');
+  const target = nav.getByRole('button', { name, exact: true });
+  await expect(nav).toBeVisible();
+  if (!(await target.isVisible())) await nav.getByRole('button', { name: '更多' }).click();
+  await target.click();
+};
+const demo = async (page: Page, ...buttons: string[]) => {
+  await goTo(page, '測試');
+  for (const name of buttons) await page.getByRole('button', { name, exact: true }).click();
+};
 const saved = (page: Page) => expect(page.getByTestId('save-status')).toHaveAttribute('data-kind', 'saved');
 const swReady = (page: Page) =>
   page.evaluate(async () => {
@@ -19,7 +29,7 @@ test.beforeEach(({ page }) => {
 
 test('核心流程：入庫、滿倉、擴建、圖鑑，重新載入後保留', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByText('30 / 50')).toBeVisible();
+  await expect(page.getByText('30 / 100')).toBeVisible();
 
   await goTo(page, '測試');
   const addNew = page.getByRole('button', { name: '入庫一種新物品' });
@@ -29,18 +39,18 @@ test('核心流程：入庫、滿倉、擴建、圖鑑，重新載入後保留',
 
   await goTo(page, '倉庫');
   await expect(page.getByText('20 / 20')).toBeVisible();
-  await page.getByRole('button', { name: '擴建', exact: true }).click();
+  await page.getByRole('button', { name: '擴建倉庫' }).click();
   await page.getByRole('button', { name: '取消' }).click();
   await expect(page.getByTestId('gold')).toHaveText('1,000 金幣');
-  await page.getByRole('button', { name: '擴建', exact: true }).click();
+  await page.getByRole('button', { name: '擴建倉庫' }).click();
   await page.getByRole('button', { name: '支付並擴建' }).click();
-  await expect(page.getByTestId('gold')).toHaveText('900 金幣');
+  await expect(page.getByTestId('gold')).toHaveText('500 金幣');
   await expect(page.getByText('20 / 21')).toBeVisible();
 
   await saved(page);
   await page.reload();
-  await expect(page.getByText('50 / 120')).toBeVisible();
-  await expect(page.getByRole('heading', { name: '公會 Lv.2' })).toBeVisible();
+  await expect(page.getByText('50 / 100')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '公會 Lv.1' })).toBeVisible();
   await goTo(page, '圖鑑');
   await expect(page.getByText('20 / 24')).toBeVisible();
   await expect(page.getByTestId('collection-list').getByText('未收集')).toHaveCount(4);
@@ -57,7 +67,7 @@ test('N 階段冒險者可預覽 N／E／L，未升階者標示未生效', async
 
 test('各頁面沒有水平溢出，且主要按鈕達 44px', async ({ page }) => {
   await page.goto('/');
-  for (const name of ['總覽', '冒險者', '商業', '倉庫', '圖鑑', '設定', '測試']) {
+  for (const name of ['總覽', '冒險者', '商業', '倉庫', '商店', '酒館', '擴建', '圖鑑', '設定', '測試']) {
     await goTo(page, name);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `${name}水平溢出`).toBeLessThanOrEqual(0);
@@ -123,14 +133,17 @@ test('存檔匯出、重置、匯入可往返；無效檔案不影響進度', as
 
 test('正式資料建置不含測試內容', async ({ page }) => {
   await page.goto('http://localhost:4174/');
-  await expect(page.getByText('等級門檻尚未定案')).toBeVisible();
+  await expect(page.getByText('30 / 100')).toBeVisible();
   await expect(page.getByText('測試資料版')).toHaveCount(0);
-  await expect(page.getByRole('navigation').getByRole('button')).toHaveCount(6);
+  await expect(page.getByRole('navigation').getByText('測試')).toHaveCount(0);
   await goTo(page, '商業');
   await expect(page.getByText('尚無正式商業行動資料')).toBeVisible();
   await goTo(page, '倉庫');
-  await expect(page.getByText('擴建費用尚未定案')).toBeVisible();
-  await expect(page.getByRole('button', { name: '擴建', exact: true })).toBeDisabled();
+  await expect(page.getByText('擴建 1 格需 500 金幣')).toBeVisible();
+  await goTo(page, '擴建');
+  await expect(page.getByTestId('upgrades').getByText('成本尚未議定')).toHaveCount(8);
+  await goTo(page, '酒館');
+  await expect(page.getByRole('button', { name: '刷新名單' })).toBeDisabled();
 });
 
 test('Service Worker 更新由玩家確認，更新後進度保留', async ({ page }, info) => {
@@ -200,4 +213,117 @@ test('加工缺料時顯示原因，補足後自動開始', async ({ page }) => 
   await page.getByRole('button', { name: '入庫', exact: true }).click();
   await goTo(page, '商業');
   await expect(page.getByRole('progressbar', { name: '鐵錠冶煉' })).toBeVisible();
+});
+
+test('升階：經驗不足停用，確認後扣除一次並更新', async ({ page }) => {
+  await page.goto('/');
+  await goTo(page, '冒險者');
+  await page.getByText('格芮絲').click();
+  await expect(page.getByRole('button', { name: '升階' })).toBeDisabled();
+  await demo(page, '經驗 +100,000');
+  await goTo(page, '冒險者');
+  await page.getByText('格芮絲').click();
+  await page.getByRole('button', { name: '升階' }).click();
+  await expect(page.getByText('力量 2 → 3')).toBeVisible();
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByText('100,000 / 1,000,000')).toBeVisible();
+  await page.getByRole('button', { name: '升階' }).click();
+  await page.getByRole('button', { name: '確認升階' }).click();
+  await expect(page.getByText('0 / 1,000,000', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '升階' })).toBeDisabled();
+});
+
+test('擴建與駐派：取得資格、付費、1 小時後技能生效', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-01T00:00:00Z') });
+  await page.goto('/');
+  await goTo(page, '商店');
+  await expect(page.getByText('完成「商店駐派」擴建後開放')).toBeVisible();
+  await demo(page, '通關測試特殊地牢乙');
+  await goTo(page, '擴建');
+  await page.getByRole('button', { name: '擴建商店駐派' }).click();
+  await page.getByRole('button', { name: '支付並擴建' }).click();
+  await expect(page.getByTestId('gold')).toHaveText('800 金幣');
+
+  await goTo(page, '商店');
+  await page.getByRole('button', { name: '「飛毛腿」萊利' }).click();
+  await page.getByRole('button', { name: '確認駐派' }).click();
+  await expect(page.getByText('準備中，剩餘')).toBeVisible();
+  const ore = page.getByTestId('shop-items').getByRole('listitem').filter({ hasText: '鐵礦' });
+  await expect(ore.locator('summary .gold')).toHaveText('10');
+  await page.clock.fastForward(3_601_000);
+  await expect(page.getByText('技能生效中')).toBeVisible();
+  await expect(ore.locator('summary .gold')).toHaveText('9');
+});
+
+test('商店買入與賣出', async ({ page }) => {
+  await page.goto('/');
+  await goTo(page, '商店');
+  await page.getByText('鐵礦').click();
+  await page.getByLabel('鐵礦數量').fill('1000');
+  await expect(page.getByText('尚差 9,000 金幣')).toBeVisible();
+  await expect(page.getByRole('button', { name: '購買', exact: true }).last()).toBeDisabled();
+  await page.getByLabel('鐵礦數量').fill('10');
+  await page.getByRole('button', { name: '購買', exact: true }).last().click();
+  await page.getByRole('button', { name: '確認購買' }).click();
+  await expect(page.getByTestId('gold')).toHaveText('900 金幣');
+  await page.getByRole('button', { name: '出售', exact: true }).click();
+  await page.getByText('鐵礦', { exact: false }).first().click();
+  await page.getByRole('button', { name: '全部' }).click();
+  await page.getByRole('button', { name: '出售', exact: true }).last().click();
+  await page.getByRole('button', { name: '確認出售' }).click();
+  await expect(page.getByTestId('gold')).toHaveText('920 金幣');
+  await expect(page.getByText('沒有可出售的物品')).toBeVisible();
+});
+
+test('酒館：招募後留空，重新載入不變，付費刷新後補上', async ({ page }) => {
+  await page.goto('/');
+  await goTo(page, '酒館');
+  const offers = page.getByTestId('tavern-offers');
+  await expect(offers.locator('details')).toHaveCount(3);
+  await offers.locator('summary').first().click();
+  await offers.getByRole('button', { name: '招募' }).click();
+  await page.getByRole('button', { name: '確認招募' }).click();
+  await expect(offers.getByText('空位')).toHaveCount(1);
+  await saved(page);
+  await page.reload();
+  await goTo(page, '酒館');
+  await expect(offers.getByText('空位')).toHaveCount(1);
+  await page.getByRole('button', { name: '刷新名單' }).click();
+  await page.getByRole('button', { name: '支付並刷新' }).click();
+  await expect(offers.locator('details')).toHaveCount(3);
+});
+
+test('商業：下一週期換人，滿倉時可確認捨棄產出', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-01T00:00:00Z') });
+  await page.goto('/');
+  await goTo(page, '商業');
+  await page.getByLabel('行動').selectOption('iron_mining');
+  await page.getByRole('button', { name: /艾伯特/ }).click();
+  await page.getByRole('button', { name: '開始', exact: true }).click();
+  await page.getByRole('button', { name: '調整配置' }).click();
+  await page.getByRole('button', { name: /艾伯特/ }).click();
+  await page.getByRole('button', { name: /格芮絲/ }).click();
+  await page.getByRole('button', { name: '套用' }).click();
+  await expect(page.getByText('格芮絲；神器 無')).toBeVisible();
+  await expect(page.getByText('艾伯特．暗爐（N）')).toBeVisible();
+
+  // 先填滿 20 格，再用火把取代鐵礦，使產出成為放不下的新種類。
+  // 火把是第 21 種，不在前 20 種之內。
+  await goTo(page, '測試');
+  for (let i = 0; i < 20; i += 1) await page.getByRole('button', { name: '入庫一種新物品' }).click();
+  await page.getByLabel('數量').fill('1');
+  await page.getByRole('button', { name: '扣除' }).click();
+  await page.getByLabel('物品').selectOption('torch');
+  await page.getByRole('button', { name: '入庫', exact: true }).click();
+  await page.clock.runFor(14_000);
+
+  await goTo(page, '商業');
+  await expect(page.getByText('倉庫沒有空格，待入庫：鐵礦 ×2')).toBeVisible();
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await expect(page.getByText('將捨棄待入庫的產出：鐵礦 ×2')).toBeVisible();
+  await page.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByText('待入庫：鐵礦 ×2')).toBeVisible();
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await page.getByRole('button', { name: '捨棄並停止' }).click();
+  await expect(page.getByText('閒置')).toBeVisible();
 });

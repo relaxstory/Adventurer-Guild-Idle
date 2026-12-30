@@ -18,9 +18,48 @@ export type Condition =
   | { type: 'any'; conditions: readonly Condition[] };
 
 export interface StageProfile {
+  /** 原始四維，各為 0～attributeMax 的整數；商業直接使用，不經職業轉換（F-1）。 */
   attributes: Readonly<Record<Attribute, number>>;
-  /** 戰鬥數值與技能效果的型別待 M4 及正式設計，目前只保留說明文字。 */
+  /** 獨立定義，不由四維換算；null = 尚未設計（M4 使用）。 */
+  hp: number | null;
+  /** 一個職業占 100%，兩個各占 50%；最多兩個（M4 使用）。 */
+  professionIds: readonly string[];
+  /** 僅在駐派商店且準備完成時生效（S-4）。 */
+  shopSkills: readonly ShopSkill[];
+  /** 尚未資料化的技能說明；戰鬥技能的型別待 M4。 */
   abilityNotes: readonly string[];
+}
+
+/** 商店技能；百分比為整數。filter 為 null 時適用全部物品，否則符合任一物品或標籤即適用。 */
+export interface ShopSkill {
+  kind: 'sellBonus' | 'buyDiscount';
+  percent: number;
+  filter: { itemIds: readonly string[]; tags: readonly ItemTag[] } | null;
+}
+
+export type CombatStat =
+  | 'physicalDamage'
+  | 'magicDamage'
+  | 'physicalDefense'
+  | 'magicDefense'
+  | 'attackSpeed'
+  | 'critRate'
+  | 'regeneration';
+
+/** 共用職業模板：每項四維轉為戰鬥能力的百分比，單項合計不超過 100（F-1；M4 使用）。 */
+export interface ProfessionDef {
+  id: string;
+  name: string;
+  conversionPercent: Readonly<Record<Attribute, Readonly<Partial<Record<CombatStat, number>>>>>;
+}
+
+export interface RecruitDef {
+  /** tavern：進入酒館抽選；direct：達成條件後可直接加入。 */
+  via: 'tavern' | 'direct';
+  cost: number;
+  /** 抽選權重，僅酒館使用。 */
+  weight: number;
+  condition: Condition | null;
 }
 
 export interface AdventurerDef {
@@ -30,6 +69,8 @@ export interface AdventurerDef {
   clue: string;
   /** null = 正式數值尚未設計。 */
   stages: Readonly<Record<Stage, StageProfile>> | null;
+  /** null = 不透過招募取得（例如開場加入）。 */
+  recruit: RecruitDef | null;
 }
 
 export type ItemTag = 'material' | 'product' | 'consumable' | 'special';
@@ -44,6 +85,8 @@ export interface ItemDef {
   sellable: boolean;
   buyable: boolean;
   buyCondition: Condition | null;
+  /** 魔物專屬材料：只能由戰鬥取得，不可購買或由商業產出（S-5）。 */
+  monsterOnly: boolean;
 }
 
 export interface ArtifactDef {
@@ -79,6 +122,21 @@ export interface CommercialActionDef {
   unlockCondition: Condition | null;
 }
 
+/** 除倉庫外的公會擴建；倉庫另採無限線性擴建（G-6）。 */
+export type GuildUpgradeTrack = Exclude<keyof UpgradeCounts, 'warehouse'>;
+
+export interface UpgradeCost {
+  gold: number;
+  items: readonly ItemStack[];
+}
+
+export interface GuildUpgradeDef {
+  id: GuildUpgradeTrack;
+  name: string;
+  /** 依序購買；cost 為 null 代表成本尚未議定，不可購買。 */
+  steps: readonly { requiredLevel: number; cost: UpgradeCost | null }[];
+}
+
 export interface ContentPack {
   /** 同時作為存檔槽名稱，使測試存檔與正式存檔互不污染。 */
   id: 'formal' | 'demo';
@@ -88,6 +146,8 @@ export interface ContentPack {
   items: ReadonlyMap<string, ItemDef>;
   artifacts: ReadonlyMap<string, ArtifactDef>;
   dungeons: ReadonlyMap<string, DungeonDef>;
+  professions: ReadonlyMap<string, ProfessionDef>;
+  guildUpgrades: ReadonlyMap<GuildUpgradeTrack, GuildUpgradeDef>;
   commercialActions: ReadonlyMap<string, CommercialActionDef>;
   initialAdventurerIds: readonly string[];
 }
@@ -128,13 +188,32 @@ export type CommercialPhase =
   /** unavailable：行動資料或必要參數不存在，無法開始新週期。 */
   | { kind: 'waiting-start'; since: number; reason: 'materials' | 'unavailable' };
 
-export interface CommercialAction {
+export interface CommercialCrew {
+  adventurerIds: string[];
+  artifactIds: string[];
+}
+
+export interface CommercialAction extends CommercialCrew {
   /** 從 0 起算的欄位編號，同時是同時間事件的處理順序。 */
   slot: number;
   actionId: string;
-  adventurerIds: string[];
-  artifactIds: string[];
   phase: CommercialPhase;
+  /** 下一週期起採用的新配置；沒有變更時為 null（B-3f）。 */
+  pending: CommercialCrew | null;
+}
+
+/** 商店駐派；readyAt 之前角色技能不生效，但仍可正常買賣。 */
+export interface ShopStation {
+  adventurerId: string;
+  assignedAt: number;
+  readyAt: number;
+}
+
+export interface TavernState {
+  /** 欄位內容；null 為空位。長度可小於名單容量，不足的部分視為空位（T-5）。 */
+  offers: (string | null)[];
+  /** 開局的一次免費名單是否已產生（T-3）。 */
+  initialized: boolean;
 }
 
 export type NodeId =
@@ -154,6 +233,7 @@ export interface UpgradeCounts {
   warehouse: number;
   expPool: number;
   combatParty: number;
+  combatConsumables: number;
   commercialSlots: number;
   commercialCrew: number;
   tavernOffers: number;
@@ -179,6 +259,8 @@ export interface GameState {
   artifacts: string[];
   /** 進行中的商業行動，依 slot 遞增排序。 */
   commercial: CommercialAction[];
+  shop: ShopStation | null;
+  tavern: TavernState;
   dungeonClears: Record<string, number>;
   collection: Record<string, CollectionEntry>;
   rng: RngState;
@@ -207,7 +289,17 @@ export type RuleErrorCode =
   | 'invalid_artifacts'
   | 'artifact_busy'
   | 'pending_output'
-  | 'refund_blocked';
+  | 'refund_blocked'
+  | 'stale_request'
+  | 'insufficient_exp'
+  | 'max_stage'
+  | 'max_tier'
+  | 'not_unlocked'
+  | 'not_sellable'
+  | 'not_buyable'
+  | 'price_changed'
+  | 'no_candidates'
+  | 'not_offered';
 
 export type Result<T = void> =
   | { ok: true; value: T }

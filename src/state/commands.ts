@@ -1,8 +1,15 @@
 import { joinAdventurer, obtainArtifact, recordDungeonClear } from '../domain/collection';
-import { startCommercial, stopCommercial } from '../domain/commercial';
-import type { StartCommercial } from '../domain/commercial';
+import { reconfigureCommercial, startCommercial, stopCommercial } from '../domain/commercial';
+import type { CrewRequest, StartCommercial } from '../domain/commercial';
+import { addExp } from '../domain/expPool';
+import { earnGold } from '../domain/gold';
+import { promoteAdventurer } from '../domain/promotion';
+import { assignShop, buyItem, sellItem, unassignShop } from '../domain/shop';
+import type { Trade } from '../domain/shop';
+import { recruitDirectly, recruitFromTavern, refreshTavern } from '../domain/tavern';
 import { fail, ok } from '../domain/types';
-import type { ContentPack, GameEvent, GameState, Result, Tx } from '../domain/types';
+import type { ContentPack, GameEvent, GameState, GuildUpgradeTrack, ItemStack, Result, Stage, Tx } from '../domain/types';
+import { purchaseUpgrade } from '../domain/upgrades';
 import { depositItem, expandWarehouse, isPositiveCount, withdrawItem } from '../domain/warehouse';
 import { settleWaiting } from '../simulation/advance';
 
@@ -10,8 +17,17 @@ import { settleWaiting } from '../simulation/advance';
 export type Command =
   | { type: 'warehouse/expand' }
   | ({ type: 'commercial/start' } & StartCommercial)
-  | { type: 'commercial/stop'; slot: number }
-  | { type: 'demo/upgradeCommercial'; track: 'commercialSlots' | 'commercialCrew' }
+  | ({ type: 'commercial/reconfigure' } & CrewRequest)
+  /** acceptedLoss：玩家在確認視窗同意捨棄的物品；沒有損失時為空陣列。 */
+  | { type: 'commercial/stop'; slot: number; acceptedLoss: readonly ItemStack[] }
+  | { type: 'adventurer/promote'; adventurerId: string; to: Stage }
+  | { type: 'guild/upgrade'; track: GuildUpgradeTrack; targetTier: number }
+  | ({ type: 'shop/sell' | 'shop/buy' } & Trade)
+  | { type: 'shop/assign'; adventurerId: string }
+  | { type: 'shop/unassign' }
+  | { type: 'tavern/refresh' }
+  | { type: 'tavern/recruit' | 'tavern/recruitDirect'; adventurerId: string }
+  | { type: 'demo/grantExp'; amount: number }
   | { type: 'demo/grantGold'; amount: number }
   | { type: 'demo/depositItem'; itemId: string; count: number }
   | { type: 'demo/withdrawItem'; itemId: string; count: number }
@@ -57,19 +73,32 @@ function execute(tx: Tx, command: Command): Result {
     case 'commercial/start':
       return startCommercial(tx, command);
     case 'commercial/stop':
-      return stopCommercial(tx, command.slot);
-    case 'demo/upgradeCommercial': {
-      const { config } = tx.content;
-      const tiers = command.track === 'commercialSlots' ? config.commercialSlotCounts : config.commercialCrewSizes;
-      if (tx.draft.upgrades[command.track] >= tiers.length - 1) return fail('already_owned');
-      tx.draft.upgrades[command.track] += 1;
-      return ok(undefined);
-    }
+      return stopCommercial(tx, command.slot, command.acceptedLoss);
+    case 'commercial/reconfigure':
+      return reconfigureCommercial(tx, command);
+    case 'adventurer/promote':
+      return promoteAdventurer(tx, command.adventurerId, command.to);
+    case 'guild/upgrade':
+      return purchaseUpgrade(tx, command.track, command.targetTier);
+    case 'shop/sell':
+      return sellItem(tx, command);
+    case 'shop/buy':
+      return buyItem(tx, command);
+    case 'shop/assign':
+      return assignShop(tx, command.adventurerId);
+    case 'shop/unassign':
+      return unassignShop(tx);
+    case 'tavern/refresh':
+      return refreshTavern(tx);
+    case 'tavern/recruit':
+      return recruitFromTavern(tx, command.adventurerId);
+    case 'tavern/recruitDirect':
+      return recruitDirectly(tx, command.adventurerId);
     case 'demo/grantGold':
-      if (!isPositiveCount(command.amount) || !isPositiveCount(tx.draft.gold + command.amount)) {
-        return fail('invalid_quantity');
-      }
-      tx.draft.gold += command.amount;
+      return isPositiveCount(command.amount) ? earnGold(tx, command.amount) : fail('invalid_quantity');
+    case 'demo/grantExp':
+      if (!isPositiveCount(command.amount)) return fail('invalid_quantity');
+      addExp(tx, command.amount);
       return ok(undefined);
     case 'demo/depositItem':
       return depositItem(tx, command.itemId, command.count);

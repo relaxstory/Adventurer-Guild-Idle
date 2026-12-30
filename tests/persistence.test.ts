@@ -6,6 +6,7 @@ import { depositItem } from '../src/domain/warehouse';
 import { SaveError, parseSaveJson, readSaveFile, toSaveFile } from '../src/persistence/saveFile';
 import { RevisionConflictError, SaveRepository } from '../src/persistence/saveRepository';
 import { validateState } from '../src/persistence/validateState';
+import { runCommand } from '../src/state/commands';
 import { SEED, T0, apply, demoContent, formalContent, newDemo } from './helpers';
 
 const codeOf = (run: () => unknown): string => {
@@ -59,9 +60,28 @@ describe('存檔檔案', () => {
   });
 
   it('v1 存檔可升級並保留進度', () => {
-    const { commercial: _none, ...v1 } = apply(newDemo(), (tx) => depositItem(tx, 'iron_ore', 7)).state;
+    const { commercial: _c, shop: _s, tavern: _t, ...rest } = apply(newDemo(), (tx) => depositItem(tx, 'iron_ore', 7)).state;
+    const { combatConsumables: _u, ...upgrades } = rest.upgrades;
+    const v1 = { ...rest, upgrades };
     const file = { ...toSaveFile(newDemo(), 'demo', T0), schemaVersion: 1, state: v1 };
-    expect(readSaveFile(file, 'demo')).toMatchObject({ migratedFrom: 1, state: { ...v1, commercial: [] } });
+    expect(readSaveFile(file, 'demo')).toMatchObject({ migratedFrom: 1, state: { ...v1, commercial: [], shop: null } });
+  });
+
+  it('v2 存檔升級後保留進行中的週期，並補發一次免費酒館名單', async () => {
+    const running = apply(newDemo(), (tx) =>
+      runCommand(tx, { type: 'commercial/start', slot: 0, actionId: 'iron_mining', adventurerIds: ['grace'], artifactIds: [] }),
+    ).state;
+    const { shop: _s, tavern: _t, ...rest } = structuredClone(running);
+    const { combatConsumables: _u, ...upgrades } = rest.upgrades;
+    const commercial = rest.commercial.map(({ pending: _p, ...action }) => action);
+    const v2 = { ...toSaveFile(running, 'demo', T0), schemaVersion: 2, state: { ...rest, upgrades, commercial } };
+    await repository.write('demo', v2 as never, 0);
+    const session = await openSession();
+    expect(stateOf(session).commercial).toEqual(running.commercial);
+    expect(stateOf(session).gold).toBe(running.gold);
+    expect(stateOf(session).tavern.offers).toHaveLength(3);
+    expect((await repository.readBackup('demo'))?.file).toEqual(v2);
+    expect(stateOf(await openSession()).tavern).toEqual(stateOf(session).tavern);
   });
 
   it('依序執行 schema 遷移，缺少步驟則拒絕', () => {
@@ -213,7 +233,7 @@ describe('遊戲執行階段', () => {
 
   it('正式與測試存檔分開存放', async () => {
     (await openSession()).dispatch({ type: 'demo/grantGold', amount: 1 });
-    expect(stateOf(await openSession(formalContent)).gold).toBe(0);
+    expect(stateOf(await openSession(formalContent)).gold).toBe(1000);
   });
 
   const mine = { type: 'commercial/start', slot: 0, actionId: 'iron_mining', adventurerIds: ['albert_darkforge'], artifactIds: [] } as const;

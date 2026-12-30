@@ -1,4 +1,4 @@
-import type { RngState } from '../domain/types';
+import type { RngState } from './types';
 
 /** sfc32：狀態只有四個 uint32，可直接存檔，重載後接續同一序列（§12.3）。 */
 export function nextUint32(state: RngState): number {

@@ -1,12 +1,15 @@
 import { ATTRIBUTES, STAGES } from '../../domain/types';
 import type { AdventurerDef, Stage } from '../../domain/types';
-import { attributeText } from '../text';
+import { useGame } from '../context';
+import { attributeText, shopSkillText } from '../text';
 
 /** N 階段加入後即可預覽三個階段；未升階者明確標示尚未生效（§7.3）。 */
-export function StagePreview({ def, current }: { def: AdventurerDef; current: Stage }) {
+/** current 為 null 代表尚未加入。 */
+export function StagePreview({ def, current }: { def: AdventurerDef; current: Stage | null }) {
+  const { content } = useGame();
   const { stages } = def;
   if (!stages) return <p className="muted">各階段能力尚未設計。</p>;
-  const reached = STAGES.indexOf(current);
+  const reached = current === null ? -1 : STAGES.indexOf(current);
   return (
     <div className="table-wrap">
       <table>
@@ -30,11 +33,16 @@ export function StagePreview({ def, current }: { def: AdventurerDef; current: St
                   {stages[stage].attributes[a]}
                 </td>
               ))}
-              <td>{i === reached ? '目前' : i < reached ? '已達成' : '未升階'}</td>
+              <td>{i === reached ? '目前' : i < reached ? '已達成' : current === null ? '—' : '未升階'}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {STAGES.filter((s) => stages[s].shopSkills.length > 0).map((s) => (
+        <p key={s} className="small muted">
+          {s} 商店技能：{stages[s].shopSkills.map((skill) => shopSkillText(content, skill)).join('；')}
+        </p>
+      ))}
     </div>
   );
 }

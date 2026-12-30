@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { commercialCrewLimit, commercialSlotCount, crewStatTotal, cycleDuration } from '../../domain/commercial';
+import { commercialSlotCount, crewStatTotal, cycleDuration, stopOutcome } from '../../domain/commercial';
 import { meetsCondition } from '../../domain/guild';
-import type { CommercialAction, CommercialType } from '../../domain/types';
+import type { CommercialAction, CommercialActionDef, CommercialCrew } from '../../domain/types';
 import { hasItems } from '../../domain/warehouse';
 import { CommercialProgress } from '../components/CommercialProgress';
+import { CrewPicker } from '../components/CrewPicker';
+import { useAvailableCrew } from '../useAvailableCrew';
 import { Panel } from '../components/ui';
 import { useGame } from '../context';
 import { attributeText, commercialTypeText, conditionText, formatDuration, formatNumber, stacksText } from '../text';
@@ -35,14 +37,20 @@ export function CommercialPage() {
 
 function RunningSlot({ action }: { action: CommercialAction }) {
   const { state, content, run, confirm } = useGame();
+  const [editing, setEditing] = useState(false);
   const def = content.commercialActions.get(action.actionId);
-  const { phase } = action;
+  const { phase, pending } = action;
+  const adventurerNames = (ids: string[]) => ids.map((id) => content.adventurers.get(id)?.name ?? id).join('、');
+  const artifactNames = (ids: string[]) => ids.map((id) => content.artifacts.get(id)?.name ?? id).join('、') || '無';
   const crew = action.adventurerIds.map((id) => {
     const name = content.adventurers.get(id)?.name ?? id;
     const current = state.adventurers[id]?.stage;
     const used = phase.kind === 'producing' ? phase.crewStages[id] : undefined;
     return used && used !== current ? `${name}（${current}，下一週期生效）` : `${name}（${current}）`;
   });
+  const outcome = stopOutcome(state, content.config, action);
+  const lostText = stacksText(content, outcome.lost);
+
   return (
     <Panel title={`欄位 ${action.slot + 1}`} aside={def && <span className="muted">{commercialTypeText[def.type]}</span>}>
       <CommercialProgress action={action} />
@@ -54,7 +62,15 @@ function RunningSlot({ action }: { action: CommercialAction }) {
         {action.artifactIds.length > 0 && (
           <div>
             <dt>神器</dt>
-            <dd>{action.artifactIds.map((id) => content.artifacts.get(id)?.name ?? id).join('、')}</dd>
+            <dd>{artifactNames(action.artifactIds)}</dd>
+          </div>
+        )}
+        {pending && (
+          <div className="gold">
+            <dt>下一週期</dt>
+            <dd>
+              {adventurerNames(pending.adventurerIds)}；神器 {artifactNames(pending.artifactIds)}
+            </dd>
           </div>
         )}
         {def && (
@@ -81,55 +97,88 @@ function RunningSlot({ action }: { action: CommercialAction }) {
           </div>
         )}
       </dl>
+      {phase.kind === 'waiting-space' && <p className="muted small">騰出倉庫空格後會自動入庫並繼續，也可以停止並捨棄這批產出。</p>}
+      {editing && def && (
+        <ReconfigureForm action={action} def={def} onClose={() => setEditing(false)} />
+      )}
       <div className="row end">
+        {def && !editing && (
+          <button type="button" onClick={() => setEditing(true)}>
+            調整配置
+          </button>
+        )}
         <button
           type="button"
           className="danger"
-          disabled={phase.kind === 'waiting-space'}
           onClick={() =>
             confirm({
               title: `停止${def?.name ?? '行動'}？`,
-              body: (
-                <p>
-                  {phase.kind === 'producing' && phase.reserved.length > 0
-                    ? `本週期進度會清除，並退還材料：${stacksText(content, phase.reserved)}。`
-                    : '本週期進度會清除。'}
-                  已完成的收益不受影響。
-                </p>
-              ),
-              confirmLabel: '停止行動',
+              body:
+                phase.kind === 'waiting-space' ? (
+                  <>
+                    <p>將捨棄待入庫的產出：{lostText}。</p>
+                    <p>這批不會給予經驗，已消耗的材料也不退還。若想保留，請取消並先整理倉庫。</p>
+                  </>
+                ) : (
+                  <>
+                    <p>本週期進度會清除，已完成的收益不受影響。</p>
+                    {outcome.returned.length > 0 && <p>退還材料：{stacksText(content, outcome.returned)}。</p>}
+                    {outcome.lost.length > 0 && <p>倉庫放不下，將捨棄：{lostText}。若想保留，請取消並先整理倉庫。</p>}
+                  </>
+                ),
+              confirmLabel: outcome.lost.length > 0 ? '捨棄並停止' : '停止行動',
               danger: true,
-              onConfirm: () => run({ type: 'commercial/stop', slot: action.slot }, '已停止行動'),
+              onConfirm: () => run({ type: 'commercial/stop', slot: action.slot, acceptedLoss: outcome.lost }, '已停止行動'),
             })
           }
         >
           停止
         </button>
       </div>
-      {phase.kind === 'waiting-space' && <p className="muted small">騰出倉庫空格後會自動入庫並繼續；入庫前無法停止。</p>}
     </Panel>
   );
 }
 
-const toggle = (list: string[], id: string): string[] => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+function ReconfigureForm({ action, def, onClose }: { action: CommercialAction; def: CommercialActionDef; onClose: () => void }) {
+  const { run } = useGame();
+  const [choice, setChoice] = useState<CommercialCrew>(action.pending ?? action);
+  const crew = useAvailableCrew(choice, action.slot);
+  return (
+    <>
+      <CrewPicker def={def} slot={action.slot} crew={crew} onChange={setChoice} />
+      <div className="row between">
+        <p className="muted small">不影響目前週期，下一週期起生效。選定的人員與神器會先保留給此行動。</p>
+        <div className="row">
+          <button type="button" onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={crew.adventurerIds.length === 0}
+            onClick={() => {
+              run({ type: 'commercial/reconfigure', slot: action.slot, ...crew }, '已設定下一週期配置');
+              onClose();
+            }}
+          >
+            套用
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
 
 function EmptySlot({ slot }: { slot: number }) {
   const { state, content, run } = useGame();
   const { config } = content;
   const [actionId, setActionId] = useState('');
-  const [crewChoice, setCrew] = useState<string[]>([]);
-  const [artifactChoice, setArtifacts] = useState<string[]>([]);
+  const [choice, setChoice] = useState<CommercialCrew>({ adventurerIds: [], artifactIds: [] });
+  const crew = useAvailableCrew(choice, slot);
 
   const defs = [...content.commercialActions.values()];
   const types = [...new Set(defs.map((d) => d.type))];
   const def = content.commercialActions.get(actionId);
-  const crewLimit = commercialCrewLimit(state, config);
-  const usedArtifacts = new Set(state.commercial.flatMap((a) => a.artifactIds));
-  const idle = Object.entries(state.adventurers).filter(([, a]) => a.assignment.kind === 'idle');
-  const freeArtifacts = state.artifacts.filter((id) => !usedArtifacts.has(id));
-  // 其他欄位可能已用走先前勾選的人員或神器。
-  const crew = crewChoice.filter((id) => idle.some(([idleId]) => idleId === id));
-  const artifacts = artifactChoice.filter((id) => freeArtifacts.includes(id));
 
   const blockedReason = (id: string): string | null => {
     const candidate = content.commercialActions.get(id);
@@ -140,9 +189,9 @@ function EmptySlot({ slot }: { slot: number }) {
     }
     return null;
   };
-  const statTotal = def ? crewStatTotal(state, content, def, crew) : null;
+  const statTotal = def ? crewStatTotal(state, content, def, crew.adventurerIds) : null;
   const duration = def && statTotal !== null ? cycleDuration(def, statTotal, config) : null;
-  const ready = def !== undefined && blockedReason(actionId) === null && crew.length > 0 && duration !== null;
+  const ready = def !== undefined && blockedReason(actionId) === null && crew.adventurerIds.length > 0 && duration !== null;
 
   return (
     <Panel title={`欄位 ${slot + 1}`} aside={<span className="muted">閒置</span>}>
@@ -150,7 +199,7 @@ function EmptySlot({ slot }: { slot: number }) {
         行動
         <select value={actionId} onChange={(e) => setActionId(e.target.value)}>
           <option value="">選擇行動</option>
-          {types.map((type: CommercialType) => (
+          {types.map((type) => (
             <optgroup key={type} label={commercialTypeText[type]}>
               {defs
                 .filter((d) => d.type === type)
@@ -172,59 +221,20 @@ function EmptySlot({ slot }: { slot: number }) {
           <p>
             消耗 {stacksText(content, def.inputs)}；產出 {stacksText(content, def.outputs)}，EXP {formatNumber(def.exp)}
           </p>
-          <fieldset>
-            <legend>
-              人員 {crew.length}/{crewLimit}（{attributeText[def.primaryStat]}）
-            </legend>
-            {idle.length === 0 && <p className="muted">沒有待命中的冒險者。</p>}
-            <div className="chips">
-              {idle.map(([id, a]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={crew.includes(id)}
-                  disabled={!crew.includes(id) && crew.length >= crewLimit}
-                  onClick={() => setCrew(toggle(crew, id))}
-                >
-                  {content.adventurers.get(id)?.name ?? id}{' '}
-                  {content.adventurers.get(id)?.stages?.[a.stage].attributes[def.primaryStat] ?? '—'}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          {freeArtifacts.length > 0 && (
-            <fieldset>
-              <legend>
-                神器 {artifacts.length}/{config.artifactSlotsPerAction}（效果尚未定案，目前無作用）
-              </legend>
-              <div className="chips">
-                {freeArtifacts.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={artifacts.includes(id)}
-                    disabled={!artifacts.includes(id) && artifacts.length >= config.artifactSlotsPerAction}
-                    onClick={() => setArtifacts(toggle(artifacts, id))}
-                  >
-                    {content.artifacts.get(id)?.name ?? id}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          )}
+          <CrewPicker def={def} slot={slot} crew={crew} onChange={setChoice} />
           <div className="row between">
             <p className="muted">
-              {crew.length === 0
+              {crew.adventurerIds.length === 0
                 ? '請選擇人員'
                 : duration === null
-                  ? '能力或速度參數尚未定案，無法開始'
+                  ? '角色能力尚未設計，無法開始'
                   : `週期 ${formatDuration(duration)}（基礎 ${formatDuration(def.baseDurationMs)}）${hasItems(state, def.inputs) ? '' : '。材料不足，派遣後會等待材料'}`}
             </p>
             <button
               type="button"
               className="primary"
               disabled={!ready}
-              onClick={() => run({ type: 'commercial/start', slot, actionId, adventurerIds: crew, artifactIds: artifacts }, `已派遣：${def.name}`)}
+              onClick={() => run({ type: 'commercial/start', slot, actionId, ...crew }, `已派遣：${def.name}`)}
             >
               開始
             </button>

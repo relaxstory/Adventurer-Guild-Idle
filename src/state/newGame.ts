@@ -1,19 +1,20 @@
 import { joinAdventurer } from '../domain/collection';
+import { initializeTavern } from '../domain/tavern';
 import type { ContentPack, GameState, Tx } from '../domain/types';
-import { createRng } from '../simulation/rng';
+import { createRng } from '../domain/rng';
 
 export function createNewGame(content: ContentPack, now: number, seed: readonly [number, number, number]): GameState {
   const draft: GameState = {
     createdAt: now,
     lastSimulatedAt: now,
-    // 初始金幣待決（§14）；未設定時以 0 開局，不代表正式數值。
-    gold: content.config.initialGold ?? 0,
+    gold: content.config.initialGold,
     expPool: 0,
     guildGp: 0,
     upgrades: {
       warehouse: 0,
       expPool: 0,
       combatParty: 0,
+      combatConsumables: 0,
       commercialSlots: 0,
       commercialCrew: 0,
       tavernOffers: 0,
@@ -25,6 +26,8 @@ export function createNewGame(content: ContentPack, now: number, seed: readonly 
     lootBuffer: [],
     artifacts: [],
     commercial: [],
+    shop: null,
+    tavern: { offers: [], initialized: false },
     dungeonClears: {},
     collection: {},
     rng: createRng(seed),
@@ -34,5 +37,6 @@ export function createNewGame(content: ContentPack, now: number, seed: readonly 
     const joined = joinAdventurer(tx, id);
     if (!joined.ok) throw new Error(`初始冒險者 ${id} 無法加入：${joined.error}`);
   }
+  initializeTavern(tx);
   return draft;
 }

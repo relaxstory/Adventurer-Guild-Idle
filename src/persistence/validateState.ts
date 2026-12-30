@@ -1,3 +1,4 @@
+import { occupiedArtifacts, occupiedCrew } from '../domain/commercial';
 import { itemNode } from '../domain/collection';
 import { STAGES } from '../domain/types';
 import type { CommercialAction, GameState, UpgradeCounts } from '../domain/types';
@@ -8,6 +9,7 @@ const UPGRADE_KEYS: readonly (keyof UpgradeCounts)[] = [
   'warehouse',
   'expPool',
   'combatParty',
+  'combatConsumables',
   'commercialSlots',
   'commercialCrew',
   'tavernOffers',
@@ -48,13 +50,15 @@ function isCommercialPhase(p: unknown): boolean {
   }
 }
 
+const isCrew = (c: unknown): boolean =>
+  isObj(c) && isStrings(c.adventurerIds) && c.adventurerIds.length > 0 && isStrings(c.artifactIds);
+
 const isCommercialAction = (a: unknown): boolean =>
   isObj(a) &&
   isCount(a.slot) &&
   typeof a.actionId === 'string' &&
-  isStrings(a.adventurerIds) &&
-  a.adventurerIds.length > 0 &&
-  isStrings(a.artifactIds) &&
+  isCrew(a) &&
+  (a.pending === null || isCrew(a.pending)) &&
   isCommercialPhase(a.phase);
 
 const NODE_PATTERN = /^(item:[^:]+|adventurer:[^:]+:[NEL]|artifact:[^:]+|dungeon:[^:]+)$/;
@@ -91,23 +95,35 @@ export function validateState(raw: unknown): string[] {
   checkRecord('dungeonClears', isPositive);
   const collection = checkRecord('collection', (v) => isObj(v) && isCount(v.gp) && isCount(v.at));
 
-  // schema v2 只有待命與商業；加入戰鬥或商店駐派時必須提升 schemaVersion。
+  // schema v3 沒有戰鬥派遣；M4 加入時必須提升 schemaVersion。
   const adventurers = checkRecord(
     'adventurers',
     (v) =>
-      isObj(v) && (STAGES as readonly unknown[]).includes(v.stage) && isObj(v.assignment) && ['idle', 'commercial'].includes(v.assignment.kind as string),
+      isObj(v) &&
+      (STAGES as readonly unknown[]).includes(v.stage) &&
+      isObj(v.assignment) &&
+      ['idle', 'commercial', 'shop'].includes(v.assignment.kind as string),
   );
 
-  const { artifacts, commercial, lootBuffer, rng } = raw;
+  const { artifacts, commercial, lootBuffer, rng, shop, tavern } = raw;
+  check(
+    shop === null || (isObj(shop) && typeof shop.adventurerId === 'string' && isCount(shop.assignedAt) && isCount(shop.readyAt)),
+    'shop 格式錯誤',
+  );
+  check(
+    isObj(tavern) &&
+      typeof tavern.initialized === 'boolean' &&
+      Array.isArray(tavern.offers) &&
+      tavern.offers.every((o) => o === null || typeof o === 'string') &&
+      new Set(tavern.offers.filter((o) => o !== null)).size === tavern.offers.filter((o) => o !== null).length,
+    'tavern 格式錯誤',
+  );
   check(Array.isArray(commercial) && commercial.every(isCommercialAction), 'commercial 格式錯誤');
   check(
     Array.isArray(artifacts) && artifacts.every((a) => typeof a === 'string') && new Set(artifacts).size === artifacts.length,
     'artifacts 格式錯誤或重複',
   );
-  check(
-    isStacks(lootBuffer),
-    'lootBuffer 格式錯誤或重複',
-  );
+  check(isStacks(lootBuffer), 'lootBuffer 格式錯誤或重複');
   check(Array.isArray(rng) && rng.length === 4 && rng.every(isUint32), 'rng 格式錯誤');
   if (problems.length > 0) return problems;
 
@@ -128,13 +144,21 @@ export function validateState(raw: unknown): string[] {
   const actions = commercial as CommercialAction[];
   const unique = (values: unknown[]): boolean => new Set(values).size === values.length;
   check(unique(actions.map((a) => a.slot)) && unique(actions.map((a) => a.actionId)), '商業行動欄位或種類重複');
-  check(unique(actions.flatMap((a) => a.artifactIds)), '神器重複配置');
-  check(actions.flatMap((a) => a.artifactIds).every((id) => (artifacts as string[]).includes(id)), '配置了未持有的神器');
-  const assigned = actions.flatMap((a) => a.adventurerIds.map((id) => `${id}@${a.slot}`));
+  check(unique(actions.flatMap(occupiedArtifacts)), '神器重複配置');
+  check(actions.flatMap(occupiedArtifacts).every((id) => (artifacts as string[]).includes(id)), '配置了未持有的神器');
+  const assigned = actions.flatMap((a) => occupiedCrew(a).map((id) => `${id}@${a.slot}`));
   const claimed = Object.entries(adventurers as GameState['adventurers']).flatMap(([id, a]) =>
     a.assignment.kind === 'commercial' ? [`${id}@${a.assignment.slot}`] : [],
   );
   check(unique(assigned) && assigned.toSorted().join() === claimed.toSorted().join(), '派遣名單與冒險者狀態不一致');
+  const stationed = Object.entries(adventurers as GameState['adventurers']).flatMap(([id, a]) =>
+    a.assignment.kind === 'shop' ? [id] : [],
+  );
+  check(stationed.join() === (shop === null ? '' : (shop as { adventurerId: string }).adventurerId), '商店駐派與冒險者狀態不一致');
+  check(
+    (tavern as GameState['tavern']).offers.every((id) => id === null || !Object.hasOwn(adventurers, id)),
+    '酒館名單含已加入的冒險者',
+  );
   check(
     actions.every((a) => a.phase.kind !== 'producing' || a.phase.endsAt > (raw.lastSimulatedAt as number)),
     '生產週期早於已結算時間',

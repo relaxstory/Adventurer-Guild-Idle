@@ -2,9 +2,8 @@
 
 單機放置型公會經營遊戲的 PWA 原型（TypeScript + Vite + React，無後端）。
 
-- 規格：[`docs/spec/`](docs/spec/)（V0.2，唯一依據）
-- 待決規則：[`docs/design/待決規則總表.md`](docs/design/待決規則總表.md)
-- 目前進度：M2 完成 → [實作報告](docs/reports/M2-實作報告.md)、[M3 交接](docs/reports/M2-交接至M3.md)（[M1 報告](docs/reports/M1-實作報告.md)）
+- 規格：[`docs/spec/`](docs/spec/)（V0.2），並以 [M2 規則修正暨 M3 開發交接](docs/design/M2規則修正暨M3開發交接.md) 的較新決議優先
+- 目前進度：M3 完成 → [實作報告](docs/reports/M3-實作報告.md)、[M4 交接](docs/reports/M3-交接至M4.md)（歷次報告在 [`docs/reports/`](docs/reports/)）
 
 ## 指令
 
@@ -23,10 +22,10 @@
 ## 架構
 
 ```text
-src/domain/       型別、參數定義、規則（倉庫、圖鑑、GP、公會等級、商業、經驗池）、資料驗證
+src/domain/       型別、參數定義、規則（倉庫、圖鑑、GP、公會等級、商業、升階、擴建、商店、酒館）與亂數、資料驗證
 src/data/formal/  正式資料：只放規格已寫明的內容，待決參數一律 null
 src/data/demo/    測試資料：疊加在正式資料上，覆寫值自動標記為「測試值」
-src/simulation/   事件引擎（線上與離線共用）與可存檔亂數
+src/simulation/   事件引擎（線上與離線共用）
 src/state/        指令、原子交易、新遊戲
 src/persistence/  存檔格式、驗證、遷移、IndexedDB
 src/app/          GameSession（載入／指令／存檔的唯一入口）、分頁鎖
@@ -44,3 +43,5 @@ src/pwa/          Service Worker 註冊與更新
 4. **入庫只走 `depositItem`**；GP 只由 `domain/collection.ts` 增加。
 5. **改變資源的指令一律經 `runCommand`**，等待材料或空位的行動才會自動恢復。
 6. **存檔欄位有任何變動**，就提升 `SCHEMA_VERSION`、追加遷移函式並補測試；不可要求玩家重置。
+7. **需要玩家確認的指令要帶上確認內容**（單價、目標階段、同意捨棄的物品）；與現況不符時拒絕執行，避免重複送出或狀態已變。
+8. **百分比一律用整數**（15 = 15%），金額只在最後一步相除取整。

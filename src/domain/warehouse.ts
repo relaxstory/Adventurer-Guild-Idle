@@ -1,5 +1,5 @@
 import { registerItem } from './collection';
-import { guildLevel } from './guild';
+import { spendGold } from './gold';
 import type { GameConfig } from './params';
 import { fail, ok } from './types';
 import type { GameState, ItemStack, Result, Tx } from './types';
@@ -62,21 +62,14 @@ export function withdrawItem(tx: Tx, itemId: string, count: number): Result {
   return ok(undefined);
 }
 
-/** 下一次擴建費用 = 首次費用 + 已完成次數 × 固定增額（§9.5）；參數未定案時為 null。 */
-export function warehouseExpansionCost(state: GameState, config: GameConfig): number | null {
-  const { warehouseExpansionFirstCost: first, warehouseExpansionCostStep: step } = config;
-  if (first === null || step === null) return null;
-  return first + state.upgrades.warehouse * step;
-}
+/** 下一次擴建費用 = 首次費用 + 已完成次數 × 固定增額（G-6）；無等級前置、無上限。 */
+export const warehouseExpansionCost = (state: GameState, config: GameConfig): number =>
+  config.warehouseExpansionFirstCost + state.upgrades.warehouse * config.warehouseExpansionCostStep;
 
 export function expandWarehouse(tx: Tx): Result {
   const { draft, content } = tx;
-  const cost = warehouseExpansionCost(draft, content.config);
-  if (cost === null) return fail('not_configured');
-  const required = content.config.warehouseExpansionRequiredLevel;
-  if (required !== null && guildLevel(draft.guildGp, content.config) < required) return fail('guild_level_too_low');
-  if (draft.gold < cost) return fail('insufficient_gold');
-  draft.gold -= cost;
+  const paid = spendGold(tx, warehouseExpansionCost(draft, content.config));
+  if (!paid.ok) return paid;
   draft.upgrades.warehouse += 1;
   return ok(undefined);
 }

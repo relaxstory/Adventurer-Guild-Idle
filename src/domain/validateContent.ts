@@ -1,3 +1,5 @@
+import { guildThresholds } from './guild';
+import { upgradeEffects } from './upgrades';
 import type { Condition, ContentPack } from './types';
 
 const ID_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -11,6 +13,7 @@ export function validateContent(content: ContentPack): string[] {
     artifact: content.artifacts,
     dungeon: content.dungeons,
     commercial: content.commercialActions,
+    profession: content.professions,
   };
 
   for (const [group, defs] of Object.entries(groups)) {
@@ -48,6 +51,8 @@ export function validateContent(content: ContentPack): string[] {
     if (item.baseSellPrice !== null && (!Number.isSafeInteger(item.baseSellPrice) || item.baseSellPrice < 0)) {
       problems.push(`${where} 基礎售價不合法`);
     }
+    if (item.buyable && !item.baseSellPrice) problems.push(`${where} 可購買的物品必須有大於 0 的基礎售價`);
+    if (item.buyable && item.monsterOnly) problems.push(`${where} 魔物專屬材料不可購買`);
     if (item.buyCondition) checkCondition(where, item.buyCondition);
   }
 
@@ -55,6 +60,7 @@ export function validateContent(content: ContentPack): string[] {
     const where = `commercial:${action.id}`;
     if (!Number.isSafeInteger(action.baseDurationMs) || action.baseDurationMs <= 0) problems.push(`${where} 週期不合法`);
     if (!Number.isSafeInteger(action.exp) || action.exp < 0) problems.push(`${where} EXP 不合法`);
+    if (action.outputs.some((s) => content.items.get(s.itemId)?.monsterOnly)) problems.push(`${where} 不可產出魔物專屬材料`);
     if (action.outputs.length === 0) problems.push(`${where} 沒有產出`);
     for (const stacks of [action.inputs, action.outputs]) {
       if (new Set(stacks.map((s) => s.itemId)).size !== stacks.length) problems.push(`${where} 重複列出同一物品`);
@@ -76,8 +82,58 @@ export function validateContent(content: ContentPack): string[] {
     if (!content.adventurers.has(id)) problems.push(`初始冒險者 ${id} 不存在`);
   }
 
-  const thresholds = content.config.guildLevelThresholds ?? [];
+  const { config } = content;
+  const thresholds = guildThresholds(config);
   if (thresholds.some((t, i) => t <= (thresholds[i - 1] ?? 0))) problems.push('公會等級門檻必須嚴格遞增且大於 0');
+  // (1 + a) ≤ M × (1 − b)：最高賣價不得超過最低買價，否則可反覆買賣獲利（S-2）。
+  if (100 + config.sellBonusCapPercent > config.buyPriceMultiplier * (100 - config.buyDiscountCapPercent)) {
+    problems.push('售價加成與買價減免上限會產生套利');
+  }
+
+  for (const adventurer of content.adventurers.values()) {
+    const where = `adventurer:${adventurer.id}`;
+    const { recruit } = adventurer;
+    if (recruit) {
+      if (!Number.isSafeInteger(recruit.cost) || recruit.cost < 0) problems.push(`${where} 招募費不合法`);
+      if (recruit.via === 'tavern' && !(recruit.weight > 0)) problems.push(`${where} 抽選權重必須大於 0`);
+      if (recruit.condition) checkCondition(where, recruit.condition);
+    }
+    for (const [stage, profile] of Object.entries(adventurer.stages ?? {})) {
+      const values = Object.values(profile.attributes);
+      if (values.some((v) => !Number.isInteger(v) || v < 0 || v > config.attributeMax)) {
+        problems.push(`${where} ${stage} 四維必須是 0～${config.attributeMax} 的整數`);
+      }
+      if (profile.professionIds.length > 2 || profile.professionIds.some((id) => !content.professions.has(id))) {
+        problems.push(`${where} ${stage} 職業不合法`);
+      }
+      for (const skill of profile.shopSkills) {
+        if (!Number.isInteger(skill.percent) || skill.percent <= 0) problems.push(`${where} ${stage} 商店技能百分比不合法`);
+        if (skill.filter?.itemIds.some((id) => !content.items.has(id))) problems.push(`${where} ${stage} 商店技能引用不存在的物品`);
+      }
+    }
+  }
+
+  for (const profession of content.professions.values()) {
+    for (const [attribute, conversion] of Object.entries(profession.conversionPercent)) {
+      const percents = Object.values(conversion);
+      if (percents.some((p) => p < 0) || percents.reduce((a, b) => a + b, 0) > 100) {
+        problems.push(`profession:${profession.id} 的 ${attribute} 轉換比例合計必須在 0～100`);
+      }
+    }
+  }
+
+  for (const upgrade of content.guildUpgrades.values()) {
+    const where = `upgrade:${upgrade.id}`;
+    if (upgrade.steps.length !== upgradeEffects(config, upgrade.id).length - 1) problems.push(`${where} 階段數與效果數不符`);
+    for (const { requiredLevel, cost } of upgrade.steps) {
+      if (requiredLevel < 1 || requiredLevel > config.guildMaxLevel) problems.push(`${where} 公會等級不合法`);
+      if (cost === null) continue;
+      if (!Number.isSafeInteger(cost.gold) || cost.gold < 0) problems.push(`${where} 金幣成本不合法`);
+      if (cost.items.some((s) => !content.items.has(s.itemId) || !Number.isSafeInteger(s.count) || s.count <= 0)) {
+        problems.push(`${where} 材料成本不合法`);
+      }
+    }
+  }
 
   for (const [key, param] of Object.entries(content.params)) {
     // null 只允許出現在待決參數；待決參數若有值，必須是被標為 demo 的測試值。

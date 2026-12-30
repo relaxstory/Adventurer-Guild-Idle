@@ -2,7 +2,7 @@ import type { ContentPack, GameState } from '../domain/types';
 import { validateState } from './validateState';
 
 export const SAVE_FORMAT = 'adventurer-guild-idle-save';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** IndexedDB 與匯出檔共用同一種封裝，兩者走相同的遷移與驗證流程。 */
 export interface SaveFile {
@@ -18,6 +18,17 @@ export type Migrations = Readonly<Record<number, (state: unknown) => unknown>>;
 export const migrations: Migrations = {
   // v2：加入進行中的商業行動。
   1: (state) => ({ ...(state as object), commercial: [] }),
+  // v3：商業待生效配置、消耗品欄位擴建、商店駐派與酒館。免費名單於載入時補發。
+  2: (state) => {
+    const old = state as { upgrades: object; commercial: object[] };
+    return {
+      ...old,
+      upgrades: { ...old.upgrades, combatConsumables: 0 },
+      commercial: old.commercial.map((action) => ({ ...action, pending: null })),
+      shop: null,
+      tavern: { offers: [], initialized: false },
+    };
+  },
 };
 
 export type SaveErrorCode = 'not_json' | 'not_a_save' | 'newer_version' | 'wrong_pack' | 'migration_failed' | 'invalid_state';

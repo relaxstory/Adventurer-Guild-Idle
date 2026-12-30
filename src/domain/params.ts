@@ -20,9 +20,11 @@ type Stage = 'N' | 'E' | 'L';
 
 /** 遊戲規則使用的純數值設定。null 代表規格尚未定案，相關功能必須回報「尚未設定」而非自行假設。 */
 export interface GameConfig {
-  initialGold: number | null;
-  /** 第 n 個元素為升至 Lv.(n+2) 所需的累積 GP；必須嚴格遞增。 */
-  guildLevelThresholds: readonly number[] | null;
+  initialGold: number;
+  /** Lv.1 → Lv.2 需新增的 GP；之後每級的新增需求 = ceil(上一級 × growth)。 */
+  guildLevelBaseGp: number;
+  guildLevelGrowth: number;
+  guildMaxLevel: number;
 
   gpPerItem: number;
   gpPerAdventurerStage: Readonly<Record<Stage, number>>;
@@ -32,10 +34,8 @@ export interface GameConfig {
   expPoolCapacities: readonly number[];
 
   warehouseInitialSlots: number;
-  warehouseExpansionFirstCost: number | null;
-  warehouseExpansionCostStep: number | null;
-  /** null = 是否設等級前置仍待確認，目前不設限。 */
-  warehouseExpansionRequiredLevel: number | null;
+  warehouseExpansionFirstCost: number;
+  warehouseExpansionCostStep: number;
   lootBufferSlots: number;
 
   combatPartySizes: readonly number[];
@@ -43,11 +43,23 @@ export interface GameConfig {
   commercialCrewSizes: readonly number[];
   artifactSlotsPerAction: number;
   /** 對應屬性每 1 點提供的速度加成（0.1 = +10%）。 */
-  commercialSpeedPerPoint: number | null;
+  commercialSpeedPerPoint: number;
+  /** 各角色各階段單項原始四維的上限（整數）。 */
+  attributeMax: number;
+  /** 戰鬥消耗品種類欄位（M4 使用）。 */
+  consumableSlotCounts: readonly number[];
   tavernOfferSizes: readonly number[];
 
   shopPrepMs: number;
   buyPriceMultiplier: number;
+  /** 以下百分比皆為整數（100 = 100%），避免浮點誤差影響取整。 */
+  sellBonusCapPercent: number;
+  buyDiscountCapPercent: number;
+
+  tavernRefreshCost: number;
+  /** 依減免擴建次數取值；直接以基礎費計算，不累乘。 */
+  tavernDiscountPercents: readonly number[];
+  tavernMinRefreshCost: number;
 }
 
 export type ParamSet = { readonly [K in keyof GameConfig]: Param<GameConfig[K]> };

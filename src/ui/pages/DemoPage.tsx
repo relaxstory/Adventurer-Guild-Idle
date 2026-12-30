@@ -52,11 +52,8 @@ export function DemoPage() {
           <button type="button" onClick={() => run({ type: 'demo/grantGold', amount: 1000 }, '金幣 +1,000')}>
             金幣 +1,000
           </button>
-          <button type="button" onClick={() => run({ type: 'demo/upgradeCommercial', track: 'commercialSlots' }, '商業欄位 +1')}>
-            商業欄位 +1
-          </button>
-          <button type="button" onClick={() => run({ type: 'demo/upgradeCommercial', track: 'commercialCrew' }, '商業人數上限 +1')}>
-            商業人數上限 +1
+          <button type="button" onClick={() => run({ type: 'demo/grantExp', amount: 100_000 }, '經驗 +100,000')}>
+            經驗 +100,000
           </button>
           {[...content.adventurers.values()]
             .filter((a) => !content.initialAdventurerIds.includes(a.id))

@@ -13,17 +13,24 @@ import { CommercialPage } from './pages/CommercialPage';
 import { DemoPage } from './pages/DemoPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ShopPage } from './pages/ShopPage';
+import { TavernPage } from './pages/TavernPage';
+import { UpgradesPage } from './pages/UpgradesPage';
 import { WarehousePage } from './pages/WarehousePage';
 import { formatNumber, formatTime, nodeName, ruleErrorText, saveErrorText } from './text';
 
+/** primary：手機底部常駐；其餘收在「更多」。桌面版全部直接顯示。 */
 const pages = [
-  { id: 'overview', label: '總覽', Page: OverviewPage, demoOnly: false },
-  { id: 'adventurers', label: '冒險者', Page: AdventurersPage, demoOnly: false },
-  { id: 'commercial', label: '商業', Page: CommercialPage, demoOnly: false },
-  { id: 'warehouse', label: '倉庫', Page: WarehousePage, demoOnly: false },
-  { id: 'collection', label: '圖鑑', Page: CollectionPage, demoOnly: false },
-  { id: 'settings', label: '設定', Page: SettingsPage, demoOnly: false },
-  { id: 'demo', label: '測試', Page: DemoPage, demoOnly: true },
+  { id: 'overview', label: '總覽', Page: OverviewPage, primary: true, demoOnly: false },
+  { id: 'adventurers', label: '冒險者', Page: AdventurersPage, primary: true, demoOnly: false },
+  { id: 'commercial', label: '商業', Page: CommercialPage, primary: true, demoOnly: false },
+  { id: 'warehouse', label: '倉庫', Page: WarehousePage, primary: true, demoOnly: false },
+  { id: 'shop', label: '商店', Page: ShopPage, primary: false, demoOnly: false },
+  { id: 'tavern', label: '酒館', Page: TavernPage, primary: false, demoOnly: false },
+  { id: 'upgrades', label: '擴建', Page: UpgradesPage, primary: false, demoOnly: false },
+  { id: 'collection', label: '圖鑑', Page: CollectionPage, primary: false, demoOnly: false },
+  { id: 'settings', label: '設定', Page: SettingsPage, primary: false, demoOnly: false },
+  { id: 'demo', label: '測試', Page: DemoPage, primary: false, demoOnly: true },
 ] as const;
 
 interface Toast {
@@ -45,6 +52,7 @@ export function App({ session }: { session: GameSession }) {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const { content } = session;
   const [pageId, setPageId] = useState<string>('overview');
+  const [moreOpen, setMoreOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   /** 新版就緒時為套用函式，否則為 null。 */
@@ -94,6 +102,21 @@ export function App({ session }: { session: GameSession }) {
 
   const visiblePages = pages.filter((p) => !p.demoOnly || content.id === 'demo');
   const Page = visiblePages.find((p) => p.id === pageId)?.Page ?? OverviewPage;
+  const inMore = visiblePages.some((p) => p.id === pageId && !p.primary);
+  const tab = (p: (typeof pages)[number]) => (
+    <button
+      key={p.id}
+      type="button"
+      aria-current={p.id === pageId ? 'page' : undefined}
+      onClick={() => {
+        setPageId(p.id);
+        setMoreOpen(false);
+        window.scrollTo(0, 0);
+      }}
+    >
+      {p.label}
+    </button>
+  );
   const running = snapshot.phase.kind === 'running' && ui !== null;
 
   return (
@@ -148,11 +171,11 @@ export function App({ session }: { session: GameSession }) {
 
       {running && (
         <nav className="tabs" aria-label="主要頁面">
-          {visiblePages.map((p) => (
-            <button key={p.id} type="button" aria-current={p.id === pageId ? 'page' : undefined} onClick={() => setPageId(p.id)}>
-              {p.label}
-            </button>
-          ))}
+          {visiblePages.filter((p) => p.primary).map(tab)}
+          <button type="button" className="more-toggle" aria-expanded={moreOpen} aria-current={inMore ? 'page' : undefined} onClick={() => setMoreOpen(!moreOpen)}>
+            更多
+          </button>
+          <div className={moreOpen ? 'more open' : 'more'}>{visiblePages.filter((p) => !p.primary).map(tab)}</div>
         </nav>
       )}
 
