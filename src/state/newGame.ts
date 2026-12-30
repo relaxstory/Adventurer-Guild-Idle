@@ -1,7 +1,8 @@
 import { joinAdventurer } from '../domain/collection';
 import { initializeTavern } from '../domain/tavern';
 import type { ContentPack, GameState, Tx } from '../domain/types';
-import { createRng } from '../domain/rng';
+import { createRng, splitRng } from '../domain/rng';
+import { emptyTally } from '../domain/battle';
 
 export function createNewGame(content: ContentPack, now: number, seed: readonly [number, number, number]): GameState {
   const draft: GameState = {
@@ -10,6 +11,7 @@ export function createNewGame(content: ContentPack, now: number, seed: readonly 
     gold: content.config.initialGold,
     expPool: 0,
     guildGp: 0,
+    guildLevel: 1,
     upgrades: {
       warehouse: 0,
       expPool: 0,
@@ -30,7 +32,10 @@ export function createNewGame(content: ContentPack, now: number, seed: readonly 
     tavern: { offers: [], initialized: false },
     dungeonClears: {},
     collection: {},
-    rng: createRng(seed),
+    rng: splitRng(createRng(seed)),
+    combat: null,
+    combatSetup: null,
+    combatRecord: { attempts: 0, clears: 0, failures: 0, retreats: 0, total: emptyTally(), lastRun: null, lastStop: null },
   };
   const tx: Tx = { draft, content, events: [] };
   for (const id of content.initialAdventurerIds) {

@@ -96,7 +96,7 @@ describe('派遣限制（§2、§6.1）', () => {
 
   it('未達解鎖條件不可派遣', () => {
     expect(run(newDemo(), start(0, 'silver_mining', [GRACE]))).toMatchObject({ error: 'locked' });
-    expect(run({ ...newDemo(), guildGp: 100 }, start(0, 'silver_mining', [GRACE])).ok).toBe(true);
+    expect(run({ ...newDemo(), guildLevel: 2 }, start(0, 'silver_mining', [GRACE])).ok).toBe(true);
   });
 
   it('神器最多 2 件、須持有，且同一件不可用於兩項行動', () => {

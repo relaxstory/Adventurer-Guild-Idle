@@ -1,8 +1,9 @@
-import type { ContentPack, GameState } from '../domain/types';
+import { splitRng } from '../domain/rng';
+import type { ContentPack, GameState, RngState } from '../domain/types';
 import { validateState } from './validateState';
 
 export const SAVE_FORMAT = 'adventurer-guild-idle-save';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** IndexedDB 與匯出檔共用同一種封裝，兩者走相同的遷移與驗證流程。 */
 export interface SaveFile {
@@ -15,6 +16,9 @@ export interface SaveFile {
 
 /** 索引 n 的函式將 schema n 的 state 轉為 n+1。新增版本時只追加，不修改既有項目。 */
 export type Migrations = Readonly<Record<number, (state: unknown) => unknown>>;
+/** 凍結的 v3 門檻：遷移結果不可受日後參數調整影響。 */
+const V3_GUILD_THRESHOLDS = [100, 250, 475, 813, 1320, 2081];
+
 export const migrations: Migrations = {
   // v2：加入進行中的商業行動。
   1: (state) => ({ ...(state as object), commercial: [] }),
@@ -27,6 +31,30 @@ export const migrations: Migrations = {
       commercial: old.commercial.map((action) => ({ ...action, pending: null })),
       shop: null,
       tavern: { offers: [], initialized: false },
+    };
+  },
+  // v4：戰鬥、公會歷史等級、三組獨立亂數、商業產量加成。
+  3: (state) => {
+    const old = state as { guildGp: number; rng: RngState; commercial: { phase: { kind: string } }[] };
+    return {
+      ...old,
+      // v3 的 GP 不會下降，因此以當時的門檻換算即為歷史最高等級；更早的紀錄無從得知。
+      guildLevel: 1 + V3_GUILD_THRESHOLDS.filter((needed) => old.guildGp >= needed).length,
+      rng: splitRng(old.rng),
+      commercial: old.commercial.map((action) =>
+        action.phase.kind === 'producing' ? { ...action, phase: { ...action.phase, outputBonus: {} } } : action,
+      ),
+      combat: null,
+      combatSetup: null,
+      combatRecord: {
+        attempts: 0,
+        clears: 0,
+        failures: 0,
+        retreats: 0,
+        total: { gold: 0, wages: 0, exp: 0, expWasted: 0, items: {}, discarded: {}, artifactIds: [], consumables: {} },
+        lastRun: null,
+        lastStop: null,
+      },
     };
   },
 };

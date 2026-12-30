@@ -28,12 +28,13 @@ describe('規格狀態邊界（§0.4、§14）', () => {
     expect([...formalContent.guildUpgrades.values()].flatMap((u) => u.steps).every((step) => step.cost === null)).toBe(true);
     expect([...formalContent.adventurers.values()].every((a) => a.stages === null && a.recruit === null)).toBe(true);
     const { items, artifacts, dungeons, commercialActions, professions } = formalContent;
-    expect([items, artifacts, dungeons, commercialActions, professions].map((m) => m.size)).toEqual([0, 0, 0, 0, 0]);
+    expect([items, artifacts, dungeons, commercialActions, professions, formalContent.monsters].map((m) => m.size)).toEqual([0, 0, 0, 0, 0, 0]);
   });
 
   it('只有初始金幣與買價倍率仍為暫定', () => {
     const byStatus = (status: string) => Object.entries(formalParams).filter(([, p]) => p.status === status).map(([k]) => k);
-    expect(byStatus('provisional')).toEqual(['initialGold', 'buyPriceMultiplier']);
+    expect(byStatus('provisional')).toEqual(['initialGold', 'buyPriceMultiplier', 'combatDefenseConstant']);
+    expect(byStatus('engineering')).toEqual(['minSpeedPercent', 'battleLogLimit']);
     expect(byStatus('undecided')).toEqual([]);
   });
 

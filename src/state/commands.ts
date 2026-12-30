@@ -1,14 +1,16 @@
+import { requestStop, retreat, startCombat } from '../domain/combat';
 import { joinAdventurer, obtainArtifact, recordDungeonClear } from '../domain/collection';
 import { reconfigureCommercial, startCommercial, stopCommercial } from '../domain/commercial';
 import type { CrewRequest, StartCommercial } from '../domain/commercial';
 import { addExp } from '../domain/expPool';
 import { earnGold } from '../domain/gold';
+import { discardLoot, takeAllLoot, takeLoot } from '../domain/loot';
 import { promoteAdventurer } from '../domain/promotion';
 import { assignShop, buyItem, sellItem, unassignShop } from '../domain/shop';
 import type { Trade } from '../domain/shop';
 import { recruitDirectly, recruitFromTavern, refreshTavern } from '../domain/tavern';
 import { fail, ok } from '../domain/types';
-import type { ContentPack, GameEvent, GameState, GuildUpgradeTrack, ItemStack, Result, Stage, Tx } from '../domain/types';
+import type { CombatSetup, ContentPack, GameEvent, GameState, GuildUpgradeTrack, ItemStack, Result, Stage, Tx } from '../domain/types';
 import { purchaseUpgrade } from '../domain/upgrades';
 import { depositItem, expandWarehouse, isPositiveCount, withdrawItem } from '../domain/warehouse';
 import { settleWaiting } from '../simulation/advance';
@@ -27,6 +29,13 @@ export type Command =
   | { type: 'shop/unassign' }
   | { type: 'tavern/refresh' }
   | { type: 'tavern/recruit' | 'tavern/recruitDirect'; adventurerId: string }
+  | { type: 'combat/start'; setup: CombatSetup }
+  | { type: 'combat/stopAfterRound'; stop: boolean }
+  /** round：玩家確認撤退時的輪次。 */
+  | { type: 'combat/retreat'; round: number }
+  | { type: 'loot/take'; itemId: string }
+  | { type: 'loot/takeAll' }
+  | { type: 'loot/discard'; itemId: string; count: number }
   | { type: 'demo/grantExp'; amount: number }
   | { type: 'demo/grantGold'; amount: number }
   | { type: 'demo/depositItem'; itemId: string; count: number }
@@ -94,6 +103,18 @@ function execute(tx: Tx, command: Command): Result {
       return recruitFromTavern(tx, command.adventurerId);
     case 'tavern/recruitDirect':
       return recruitDirectly(tx, command.adventurerId);
+    case 'combat/start':
+      return startCombat(tx, command.setup);
+    case 'combat/stopAfterRound':
+      return requestStop(tx, command.stop);
+    case 'combat/retreat':
+      return retreat(tx, command.round);
+    case 'loot/take':
+      return takeLoot(tx, command.itemId);
+    case 'loot/takeAll':
+      return takeAllLoot(tx);
+    case 'loot/discard':
+      return discardLoot(tx, command.itemId, command.count);
     case 'demo/grantGold':
       return isPositiveCount(command.amount) ? earnGold(tx, command.amount) : fail('invalid_quantity');
     case 'demo/grantExp':

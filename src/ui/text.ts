@@ -34,6 +34,11 @@ export const ruleErrorText: Record<RuleErrorCode, string> = {
   price_changed: '價格已變動，請重新確認',
   no_candidates: '目前沒有可招募的冒險者',
   not_offered: '此冒險者不在目前名單中',
+  invalid_consumables: '消耗品配置不符：重複、超過欄位數或不可用於戰鬥',
+  invalid_settings: '設定值超出允許範圍',
+  supplies_short: '消耗品不足，無法依目前設定派遣',
+  combat_running: '已有隊伍在戰鬥中',
+  no_combat: '目前沒有進行中的戰鬥',
 };
 
 export const saveErrorText: Record<SaveErrorCode, string> = {
@@ -50,6 +55,7 @@ export const paramStatusText: Record<ParamStatus, string> = {
   provisional: '暫定',
   undecided: '待決',
   demo: '測試值',
+  engineering: '工程預設',
 };
 
 export const attributeText: Record<Attribute, string> = {

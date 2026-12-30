@@ -20,6 +20,12 @@ export function AwayPanel({ summary }: { summary: AwaySummary }) {
         {summary.expWasted > 0 && `（經驗池已滿，捨棄 ${formatNumber(summary.expWasted)}）`}。收益已入帳。
       </p>
       <ul className="plain">
+        {summary.battles > 0 && (
+          <li>
+            戰鬥 {formatNumber(summary.battles)} 輪，通關 {formatNumber(summary.clears)}；金幣 +{formatNumber(summary.battleGold)}，薪資 −
+            {formatNumber(summary.wages)}
+          </li>
+        )}
         {Object.entries(summary.cycles).map(([id, count]) => (
           <li key={id}>
             {content.commercialActions.get(id)?.name ?? id}：完成 {formatNumber(count)} 次

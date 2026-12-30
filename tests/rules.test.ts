@@ -4,10 +4,11 @@ import {
   collectionProgress,
   joinAdventurer,
   obtainArtifact,
+  refreshCollectionGp,
   recordDungeonClear,
   registerAdventurerStage,
 } from '../src/domain/collection';
-import { guildLevel, guildThresholds, meetsCondition, nextLevelThreshold } from '../src/domain/guild';
+import { guildThresholds, levelForGp, meetsCondition, nextLevelThreshold } from '../src/domain/guild';
 import { depositItem, expandWarehouse, warehouseCapacity, warehouseExpansionCost, warehouseUsedSlots, withdrawItem } from '../src/domain/warehouse';
 import { advanceTo } from '../src/simulation/advance';
 import { createRng, nextFloat } from '../src/domain/rng';
@@ -146,10 +147,26 @@ describe('圖鑑與 GP（§7.1）', () => {
     expect(collectionNodes(demoContent).dungeon).toEqual(['dungeon:demo_special_dungeon', 'dungeon:demo_special_dungeon_b']);
   });
 
-  it('調整 GP 參數不回溯已登錄的節點', () => {
+  it('調整 GP 參數後重新計算已登錄節點，增減都生效（X-2）', () => {
+    const refresh = (state: GameState, gp: number) =>
+      apply(state, (tx) => ok(refreshCollectionGp(tx)), withConfig({ gpPerAdventurerStage: { N: gp, E: 30, L: 60 } }));
+    const raised = refresh(newDemo(), 40);
+    expect(raised.state).toMatchObject({ guildGp: 120, guildLevel: 2 });
+    expect(raised.events).toEqual([{ type: 'guildLevelUp', from: 1, to: 2 }]);
+    const lowered = refresh(raised.state, 10);
+    expect(lowered.state).toMatchObject({ guildGp: 30, guildLevel: 2 }); // GP 下降不降級（X-3）
+    expect(Object.keys(lowered.state.collection)).toHaveLength(3);
+    expect(refresh(lowered.state, 10)).toMatchObject({ state: lowered.state, events: [] });
+  });
+
+  it('內容已移除的節點保留原點數；降級前的資格仍可使用', () => {
     const state = newDemo();
-    const content = withConfig({ gpPerAdventurerStage: { N: 99, E: 99, L: 99 } });
-    expect(apply(state, (tx) => depositItem(tx, 'iron_ore', 1), content).state.guildGp).toBe(31);
+    state.collection['item:removed'] = { gp: 7, at: T0 };
+    expect(apply(state, (tx) => ok(refreshCollectionGp(tx))).state.guildGp).toBe(37);
+    const veteran = { ...newDemo(), guildLevel: 3 };
+    expect(meetsCondition(veteran, { type: 'guildLevel', level: 3 })).toBe(true);
+    const bought = apply(veteran, (tx) => runCommand(tx, { type: 'guild/upgrade', track: 'expPool', targetTier: 1 })).state;
+    expect(bought.guildLevel).toBe(3);
   });
 
   it('完成度以節點計算', () => {
@@ -165,8 +182,8 @@ describe('公會等級（G-2）', () => {
   });
 
   it('依累積總量換算，門檻值當下即升級；Lv.7 後 GP 仍可累積', () => {
-    expect([0, 99, 100, 249, 250, 2080, 2081, 99_999].map((gp) => guildLevel(gp, config))).toEqual([1, 1, 2, 2, 3, 6, 7, 7]);
-    expect([0, 100, 2081].map((gp) => nextLevelThreshold(gp, config))).toEqual([100, 250, null]);
+    expect([0, 99, 100, 249, 250, 2080, 2081, 99_999].map((gp) => levelForGp(gp, config))).toEqual([1, 1, 2, 2, 3, 6, 7, 7]);
+    expect([1, 2, 7].map((level) => nextLevelThreshold(level, config))).toEqual([100, 250, null]);
   });
 
   it('一次跨越多個門檻會直接到位，且 GP 保留', () => {
@@ -179,7 +196,7 @@ describe('公會等級（G-2）', () => {
 describe('條件判斷（§6.2、§8.1）', () => {
   it('支援各類條件與組合', () => {
     const state = apply(newDemo(), (tx) => recordDungeonClear(tx, 'demo_dungeon')).state;
-    const meets = (c: Parameters<typeof meetsCondition>[2]) => meetsCondition(state, demoContent.config, c);
+    const meets = (c: Parameters<typeof meetsCondition>[1]) => meetsCondition(state, c);
     const yes = { type: 'hasAdventurer', adventurerId: 'grace' } as const;
     const no = { type: 'guildLevel', level: 2 } as const;
     expect(meets(null)).toBe(true);
@@ -213,13 +230,13 @@ describe('交易與指令', () => {
 });
 
 describe('時間與亂數（§12.3）', () => {
-  it('時間只前進；回撥視為 0 且不倒退', () => {
+  it('時間倒退時以新時間為基準，不產生收益（X-5）', () => {
     const { state } = apply(newDemo(), (tx) => {
-      expect(advanceTo(tx, T0 + 5000)).toEqual({ done: true, clockBehindMs: 0 });
-      expect(advanceTo(tx, T0 + 1000)).toEqual({ done: true, clockBehindMs: 4000 });
+      expect(advanceTo(tx, T0 + 5000)).toEqual({ done: true, rolledBackMs: 0 });
+      expect(advanceTo(tx, T0 + 1000)).toEqual({ done: true, rolledBackMs: 4000 });
       return ok(undefined);
     });
-    expect(state.lastSimulatedAt).toBe(T0 + 5000);
+    expect(state.lastSimulatedAt).toBe(T0 + 1000);
   });
 
   it('亂數狀態經 JSON 還原後接續同一序列', () => {

@@ -1,9 +1,10 @@
+import { applyPercent, matchesFilter, randomRound } from './effects';
 import { addExp } from './expPool';
 import { tierValue } from './tiers';
 import { meetsCondition } from './guild';
 import type { GameConfig } from './params';
 import { fail, ok } from './types';
-import type { CommercialAction, CommercialActionDef, ContentPack, GameState, ItemStack, Result, Stage, Tx } from './types';
+import type { CommercialAction, CommercialActionDef, CommercialEffect, ContentPack, GameState, ItemDef, ItemStack, Result, Stage, Tx } from './types';
 import { depositAll, hasItems, itemCount, warehouseCapacity, warehouseUsedSlots, withdrawItem } from './warehouse';
 
 export interface CrewRequest {
@@ -40,9 +41,25 @@ export function crewStatTotal(
   return total;
 }
 
-/** T = T0 / (1 + S × 每點加成)，取整到毫秒且至少 1（B-1、B-3g）。日後的其他速度加成應在括號內相加（B-2）。 */
-export function cycleDuration(def: CommercialActionDef, statTotal: number, config: GameConfig): number {
-  return Math.max(1, Math.round(def.baseDurationMs / (1 + statTotal * config.commercialSpeedPerPoint)));
+/** T = T0 / (1 + S × 每點加成)，取整到毫秒且至少 1（B-1、B-3g）。其他速度加成在括號內相加（B-2）。 */
+export function cycleDuration(def: CommercialActionDef, statTotal: number, config: GameConfig, speedPercent = 0): number {
+  const speed = 1 + statTotal * config.commercialSpeedPerPoint + speedPercent / 100;
+  return Math.max(1, Math.round(def.baseDurationMs / Math.max(config.minSpeedPercent / 100, speed)));
+}
+
+/** 配置神器的商業效果；同類相加（F-9b）。 */
+export function commercialBonus(content: ContentPack, artifactIds: readonly string[], kind: CommercialEffect['kind'], item?: ItemDef): number {
+  let total = 0;
+  for (const id of artifactIds) {
+    const def = content.artifacts.get(id);
+    if (def?.kind !== 'commercial') continue;
+    for (const effect of def.effects) {
+      if (effect.kind !== kind) continue;
+      if (effect.kind === 'output' && (!item || !matchesFilter(effect.filter, item))) continue;
+      total += effect.value;
+    }
+  }
+  return total;
 }
 
 /** 行動占用的所有人員，包含已預留、下一週期才上工者。 */
@@ -74,11 +91,11 @@ function validateCrew(tx: Tx, def: CommercialActionDef, request: CrewRequest): R
   if (
     artifactIds.length > content.config.artifactSlotsPerAction ||
     new Set(artifactIds).size !== artifactIds.length ||
-    !artifactIds.every((id) => draft.artifacts.includes(id))
+    !artifactIds.every((id) => draft.artifacts.includes(id) && content.artifacts.get(id)?.kind === 'commercial')
   ) {
     return fail('invalid_artifacts');
   }
-  const others = draft.commercial.filter((a) => a.slot !== slot).flatMap(occupiedArtifacts);
+  const others = [...draft.commercial.filter((a) => a.slot !== slot).flatMap(occupiedArtifacts), ...(draft.combat?.setup.artifactIds ?? [])];
   if (artifactIds.some((id) => others.includes(id))) return fail('artifact_busy');
 
   return crewStatTotal(draft, content, def, adventurerIds) === null ? fail('not_configured') : ok(undefined);
@@ -93,7 +110,7 @@ export function startCommercial(tx: Tx, request: StartCommercial): Result {
   if (!Number.isInteger(slot) || slot < 0 || slot >= commercialSlotCount(draft, config)) return fail('slot_unavailable');
   if (draft.commercial.some((a) => a.slot === slot)) return fail('slot_busy');
   if (draft.commercial.some((a) => a.actionId === actionId)) return fail('action_running');
-  if (!meetsCondition(draft, config, def.unlockCondition)) return fail('locked');
+  if (!meetsCondition(draft, def.unlockCondition)) return fail('locked');
 
   const crew = validateCrew(tx, def, request);
   if (!crew.ok) return crew;
@@ -129,7 +146,7 @@ function syncAssignments(tx: Tx, slot: number): void {
 
 /**
  * 設定下一週期的人員與神器，不影響當前週期（B-3f）。
- * 新人員與神器立即預留、舊人員留到本週期結束——預留方式尚待議定，此為實作預設。
+ * 新人員與神器立即預留、不可他派；舊人員與神器留到本週期結束才釋放。
  */
 export function reconfigureCommercial(tx: Tx, request: CrewRequest): Result {
   const { draft, content } = tx;
@@ -210,7 +227,7 @@ export function beginCycle(tx: Tx, action: CommercialAction): boolean {
   }
   const def = content.commercialActions.get(action.actionId);
   const statTotal = def ? crewStatTotal(draft, content, def, action.adventurerIds) : null;
-  const duration = def && statTotal !== null ? cycleDuration(def, statTotal, content.config) : null;
+  const duration = def && statTotal !== null ? cycleDuration(def, statTotal, content.config, commercialBonus(content, action.artifactIds, 'speed')) : null;
   if (!def || statTotal === null || duration === null || !hasItems(draft, def.inputs)) {
     const reason = duration === null ? 'unavailable' : 'materials';
     if (action.phase.kind !== 'waiting-start' || action.phase.reason !== reason) {
@@ -221,23 +238,35 @@ export function beginCycle(tx: Tx, action: CommercialAction): boolean {
   for (const { itemId, count } of def.inputs) withdrawItem(tx, itemId, count);
   const crewStages: Record<string, Stage> = {};
   for (const id of action.adventurerIds) crewStages[id] = draft.adventurers[id]!.stage;
+  const outputBonus: Record<string, number> = {};
+  for (const { itemId } of def.outputs) {
+    const bonus = commercialBonus(content, action.artifactIds, 'output', content.items.get(itemId));
+    if (bonus !== 0) outputBonus[itemId] = bonus;
+  }
   action.phase = {
     kind: 'producing',
     startedAt: draft.lastSimulatedAt,
     endsAt: draft.lastSimulatedAt + duration,
     reserved: def.inputs.map((s) => ({ ...s })),
     outputs: def.outputs.map((s) => ({ ...s })),
-    exp: def.exp,
+    outputBonus,
+    exp: Math.round(applyPercent(def.exp, commercialBonus(content, action.artifactIds, 'exp'))),
     statTotal,
     crewStages,
   };
   return true;
 }
 
-/** 週期時間到：先轉為待結算，由 settleOutput 入庫。 */
+/** 週期時間到：產量在此抽選一次並保存，再由 settleOutput 入庫；等待空位不會重抽（F-9f）。 */
 export function completeCycle(tx: Tx, action: CommercialAction): void {
   if (action.phase.kind !== 'producing') return;
-  const { outputs, exp } = action.phase;
+  const { outputBonus, exp } = action.phase;
+  const outputs = action.phase.outputs
+    .map(({ itemId, count }) => ({
+      itemId,
+      count: randomRound(applyPercent(count, outputBonus[itemId] ?? 0), tx.draft.rng.commercial),
+    }))
+    .filter((s) => s.count > 0);
   action.phase = { kind: 'waiting-space', since: tx.draft.lastSimulatedAt, outputs, exp };
 }
 

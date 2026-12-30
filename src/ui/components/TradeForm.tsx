@@ -19,7 +19,7 @@ export function TradeForm({ item, mode }: { item: ItemDef; mode: 'buy' | 'sell' 
   const total = price * count;
   const held = itemCount(state, item.id);
   let problem: string | null = null;
-  if (!selling && item.buyCondition && !meetsCondition(state, content.config, item.buyCondition)) {
+  if (!selling && item.buyCondition && !meetsCondition(state, item.buyCondition)) {
     problem = `需${conditionText(content, item.buyCondition)}`;
   } else if (!valid) problem = '請輸入正整數';
   else if (selling && held < count) problem = `只持有 ${formatNumber(held)} 個`;

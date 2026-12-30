@@ -1,4 +1,4 @@
-import { guildLevel } from './guild';
+import { raiseGuildLevel } from './guild';
 import { STAGES, fail, ok } from './types';
 import type { ContentPack, GameState, NodeId, Result, Stage, Tx } from './types';
 
@@ -11,18 +11,45 @@ export const isCollected = (state: GameState, nodeId: NodeId): boolean =>
   Object.hasOwn(state.collection, nodeId);
 
 /**
- * 登錄圖鑑節點，是全遊戲唯一會增加 GP 的地方。
+ * 登錄圖鑑節點；GP 只由本檔案變動。
  * 每個節點永遠只給一次 GP；重複登錄不產生任何效果（§7.1）。
  */
 function registerNode(tx: Tx, nodeId: NodeId, gp: number): void {
-  const { draft, content, events } = tx;
+  const { draft, events } = tx;
   if (isCollected(draft, nodeId)) return;
-  const from = guildLevel(draft.guildGp, content.config);
   draft.collection[nodeId] = { gp, at: draft.lastSimulatedAt };
   draft.guildGp += gp;
   events.push({ type: 'collected', nodeId, gp });
-  const to = guildLevel(draft.guildGp, content.config);
-  if (to > from) events.push({ type: 'guildLevelUp', from, to });
+  raiseGuildLevel(tx);
+}
+
+/** 節點依目前資料的點數；內容已移除或未設定時為 null。 */
+function currentNodeGp(content: ContentPack, nodeId: string): number | null {
+  const { config } = content;
+  const [kind, id = '', stage] = nodeId.split(':');
+  switch (kind) {
+    case 'item':
+      return content.items.has(id) ? config.gpPerItem : null;
+    case 'adventurer':
+      return content.adventurers.has(id) ? config.gpPerAdventurerStage[stage as Stage] : null;
+    case 'artifact':
+      return content.artifacts.has(id) ? config.gpPerArtifact : null;
+    default:
+      return content.dungeons.get(id)?.collectionGp ?? null;
+  }
+}
+
+/**
+ * 依最新點數重新計算已收集節點的 GP，增減都生效（X-2）。
+ * 內容已不存在的節點保留原點數；等級只升不降。載入存檔時執行一次即可。
+ */
+export function refreshCollectionGp(tx: Tx): void {
+  const { draft, content } = tx;
+  for (const [nodeId, entry] of Object.entries(draft.collection)) {
+    entry.gp = currentNodeGp(content, nodeId) ?? entry.gp;
+  }
+  draft.guildGp = Object.values(draft.collection).reduce((sum, entry) => sum + entry.gp, 0);
+  raiseGuildLevel(tx);
 }
 
 export function registerItem(tx: Tx, itemId: string): void {
@@ -38,6 +65,9 @@ export function joinAdventurer(tx: Tx, adventurerId: string): Result {
   if (!tx.content.adventurers.has(adventurerId)) return fail('unknown_id');
   if (Object.hasOwn(tx.draft.adventurers, adventurerId)) return fail('already_owned');
   tx.draft.adventurers[adventurerId] = { stage: 'N', assignment: { kind: 'idle' } };
+  // 不論由何種途徑加入，酒館名單上的同一人都改為空位。
+  const { tavern } = tx.draft;
+  tavern.offers = tavern.offers.map((id) => (id === adventurerId ? null : id));
   registerAdventurerStage(tx, adventurerId, 'N');
   return ok(undefined);
 }
@@ -51,14 +81,11 @@ export function obtainArtifact(tx: Tx, artifactId: string): Result {
   return ok(undefined);
 }
 
-/** 記錄通關；只有特殊地牢的首次突破會登錄圖鑑（§3.3）。 */
+/** 記錄通關；只有設定了 GP 的特殊地牢會在首次突破時登錄圖鑑（F-13b）。 */
 export function recordDungeonClear(tx: Tx, dungeonId: string): Result {
   const def = tx.content.dungeons.get(dungeonId);
   if (!def) return fail('unknown_id');
-  if (def.kind === 'special') {
-    if (def.collectionGp === null) return fail('not_configured');
-    registerNode(tx, dungeonNode(dungeonId), def.collectionGp);
-  }
+  if (def.collectionGp !== null) registerNode(tx, dungeonNode(dungeonId), def.collectionGp);
   tx.draft.dungeonClears[dungeonId] = (tx.draft.dungeonClears[dungeonId] ?? 0) + 1;
   return ok(undefined);
 }
@@ -71,7 +98,7 @@ export function collectionNodes(content: ContentPack): Record<CollectionCategory
     item: [...content.items.keys()].map(itemNode),
     adventurer: [...content.adventurers.keys()].flatMap((id) => STAGES.map((s) => adventurerNode(id, s))),
     artifact: [...content.artifacts.keys()].map(artifactNode),
-    dungeon: [...content.dungeons.values()].filter((d) => d.kind === 'special').map((d) => dungeonNode(d.id)),
+    dungeon: [...content.dungeons.values()].filter((d) => d.collectionGp !== null).map((d) => dungeonNode(d.id)),
   };
 }
 
@@ -83,3 +110,9 @@ export function collectionProgress(
   const nodes = collectionNodes(content)[category];
   return { collected: nodes.filter((n) => isCollected(state, n)).length, total: nodes.length };
 }
+
+/** 角色收集率：已取得角色／總角色，與階段完成率分開顯示（X-4）。 */
+export const adventurersCollected = (state: GameState, content: ContentPack): { collected: number; total: number } => ({
+  collected: [...content.adventurers.keys()].filter((id) => Object.hasOwn(state.adventurers, id)).length,
+  total: content.adventurers.size,
+});

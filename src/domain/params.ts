@@ -5,6 +5,7 @@
 export type ParamStatus =
   | 'decided' // 規格已定案
   | 'provisional' // 規格暫定，可調整
+  | 'engineering' // 規格未定的技術細節，採可測試的實作預設，待確認
   | 'undecided' // 規格待決：正式資料必須保持 null
   | 'demo'; // 測試資料覆寫，不是正式規則
 
@@ -46,7 +47,7 @@ export interface GameConfig {
   commercialSpeedPerPoint: number;
   /** 各角色各階段單項原始四維的上限（整數）。 */
   attributeMax: number;
-  /** 戰鬥消耗品種類欄位（M4 使用）。 */
+  /** 戰鬥消耗品種類欄位。 */
   consumableSlotCounts: readonly number[];
   tavernOfferSizes: readonly number[];
 
@@ -60,6 +61,23 @@ export interface GameConfig {
   /** 依減免擴建次數取值；直接以基礎費計算，不累乘。 */
   tavernDiscountPercents: readonly number[];
   tavernMinRefreshCost: number;
+
+  /** 以下為每 1 點有效戰鬥能力（職業換算後）的效果（F-2）。 */
+  combatDamagePerPoint: number;
+  combatDefensePerPoint: number;
+  combatSpeedPercentPerPoint: number;
+  combatCritPercentPerPoint: number;
+  combatRegenPerPoint: number;
+  combatAttackIntervalMs: number;
+  combatBaseCritPercent: number;
+  combatCritDamagePercent: number;
+  combatRegenIntervalMs: number;
+  combatDefenseConstant: number;
+  combatMinDamage: number;
+  /** 戰鬥攻速與商業速度共用：減速後的最低速度（%），避免為零或負值。 */
+  minSpeedPercent: number;
+  /** 單輪戰鬥紀錄保留的事件數；超過時省略較早的事件。 */
+  battleLogLimit: number;
 }
 
 export type ParamSet = { readonly [K in keyof GameConfig]: Param<GameConfig[K]> };

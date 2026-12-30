@@ -9,6 +9,7 @@ import { downloadJson } from './download';
 import { AwayPanel } from './components/AwayPanel';
 import { AdventurersPage } from './pages/AdventurersPage';
 import { CollectionPage } from './pages/CollectionPage';
+import { CombatPage } from './pages/CombatPage';
 import { CommercialPage } from './pages/CommercialPage';
 import { DemoPage } from './pages/DemoPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -17,12 +18,14 @@ import { ShopPage } from './pages/ShopPage';
 import { TavernPage } from './pages/TavernPage';
 import { UpgradesPage } from './pages/UpgradesPage';
 import { WarehousePage } from './pages/WarehousePage';
-import { formatNumber, formatTime, nodeName, ruleErrorText, saveErrorText } from './text';
+import { stopReasonText } from './combatText';
+import { formatDuration, formatNumber, nodeName, ruleErrorText, saveErrorText } from './text';
 
 /** primary：手機底部常駐；其餘收在「更多」。桌面版全部直接顯示。 */
 const pages = [
   { id: 'overview', label: '總覽', Page: OverviewPage, primary: true, demoOnly: false },
   { id: 'adventurers', label: '冒險者', Page: AdventurersPage, primary: true, demoOnly: false },
+  { id: 'combat', label: '戰鬥', Page: CombatPage, primary: true, demoOnly: false },
   { id: 'commercial', label: '商業', Page: CommercialPage, primary: true, demoOnly: false },
   { id: 'warehouse', label: '倉庫', Page: WarehousePage, primary: true, demoOnly: false },
   { id: 'shop', label: '商店', Page: ShopPage, primary: false, demoOnly: false },
@@ -71,6 +74,9 @@ export function App({ session }: { session: GameSession }) {
         for (const event of events) {
           if (event.type === 'collected') notify(`圖鑑登錄：${nodeName(content, event.nodeId)}，GP +${event.gp}`);
           else if (event.type === 'guildLevelUp') notify(`公會升至 Lv.${event.to}`);
+          else if (event.type === 'combatStopped') {
+            notify(`${content.dungeons.get(event.dungeonId)?.name ?? '地牢'}：${stopReasonText[event.reason]}`);
+          }
         }
       }),
     [session, content, notify],
@@ -152,10 +158,13 @@ export function App({ session }: { session: GameSession }) {
           存檔失敗，將自動重試。請先到「設定」匯出存檔備份。（{snapshot.save.message}）
         </p>
       )}
-      {running && snapshot.clockBehindMs > 60_000 && (
-        <p className="banner error" role="alert">
-          裝置時間早於已結算時間（{formatTime(ui.state.lastSimulatedAt)}），追上之前不會產生新進度；現有進度不受影響。
-        </p>
+      {running && snapshot.rolledBackMs > 60_000 && (
+        <div className="banner error" role="alert">
+          <span>裝置時間倒退了 {formatDuration(snapshot.rolledBackMs)}。已改以目前時間繼續計時，進度與剩餘時間不變。</span>
+          <button type="button" onClick={() => session.dismissRollback()}>
+            知道了
+          </button>
+        </div>
       )}
 
       <main>

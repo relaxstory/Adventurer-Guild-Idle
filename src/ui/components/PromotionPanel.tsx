@@ -19,8 +19,9 @@ export function PromotionPanel({ def, adventurer }: { def: AdventurerDef; advent
     combat: '下一輪地牢生效，目前輪次不變',
     shop: isStationReady(state) ? '商店技能立即更新' : '商店準備時間不重置，準備完成後生效',
   }[adventurer.assignment.kind];
-  const before = def.stages?.[adventurer.stage].attributes;
-  const after = def.stages?.[next].attributes;
+  const before = def.stages?.[adventurer.stage];
+  const after = def.stages?.[next];
+  const show = (n: number | null) => (n === null ? '未設計' : formatNumber(n));
 
   return (
     <div className="row between">
@@ -40,9 +41,15 @@ export function PromotionPanel({ def, adventurer }: { def: AdventurerDef; advent
                   <ul>
                     {ATTRIBUTES.map((a) => (
                       <li key={a}>
-                        {attributeText[a]} {before[a]} → {after[a]}
+                        {attributeText[a]} {before.attributes[a]} → {after.attributes[a]}
                       </li>
                     ))}
+                    <li>
+                      生命 {show(before.hp)} → {show(after.hp)}
+                    </li>
+                    <li>
+                      每輪薪資 {show(before.wage)} → {show(after.wage)}
+                    </li>
                   </ul>
                 ) : (
                   <p>各階段能力尚未設計。</p>

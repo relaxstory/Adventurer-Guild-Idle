@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { adventurerNode, artifactNode, collectionProgress, dungeonNode, isCollected, itemNode } from '../../domain/collection';
+import { adventurersCollected, adventurerNode, artifactNode, collectionProgress, dungeonNode, isCollected, itemNode } from '../../domain/collection';
 import type { CollectionCategory } from '../../domain/collection';
 import { STAGES } from '../../domain/types';
 import type { NodeId } from '../../domain/types';
 import { StagePreview } from '../components/StagePreview';
+import { artifactText } from '../combatText';
 import { Glyph, Meter, Panel } from '../components/ui';
 import { useGame } from '../context';
 import { formatTime, tagText } from '../text';
@@ -63,13 +64,21 @@ export function CollectionPage() {
         name: d.name,
         clue: d.clue,
         node: artifactNode(d.id),
-        detail: <p>{d.description}</p>,
+        detail: (
+          <>
+            <p>{d.description}</p>
+            <p className="small">
+              {d.kind === 'combat' ? '戰鬥型' : '商業型'}・{artifactText(content, d.id)}
+            </p>
+          </>
+        ),
       })),
     dungeon: () =>
       [...content.dungeons.values()]
-        .filter((d) => d.kind === 'special')
+        .filter((d) => d.kind === 'special' && d.collectionGp !== null)
         .map((d) => ({ id: d.id, name: d.name, clue: d.clue, node: dungeonNode(d.id), detail: <p>{d.description}</p> })),
   };
+  const people = adventurersCollected(state, content);
   const list = rows[category]();
 
   return (
@@ -81,7 +90,8 @@ export function CollectionPage() {
           </button>
         ))}
       </div>
-      {total > 0 && <Meter label={`完成度 ${Math.floor((collected / total) * 100)}%`} value={collected} max={total} />}
+      {category === 'adventurer' && <Meter label="角色收集" value={people.collected} max={people.total} />}
+      {total > 0 && <Meter label={`${category === 'adventurer' ? '階段完成度' : '完成度'} ${Math.floor((collected / total) * 100)}%`} value={collected} max={total} />}
       {list.length === 0 && <p className="muted">此分類尚無正式資料。</p>}
       <ul className="cards" data-testid="collection-list">
         {list.map((row) => {

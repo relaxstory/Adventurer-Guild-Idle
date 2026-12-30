@@ -67,7 +67,7 @@ test('N 階段冒險者可預覽 N／E／L，未升階者標示未生效', async
 
 test('各頁面沒有水平溢出，且主要按鈕達 44px', async ({ page }) => {
   await page.goto('/');
-  for (const name of ['總覽', '冒險者', '商業', '倉庫', '商店', '酒館', '擴建', '圖鑑', '設定', '測試']) {
+  for (const name of ['總覽', '冒險者', '戰鬥', '商業', '倉庫', '商店', '酒館', '擴建', '圖鑑', '設定', '測試']) {
     await goTo(page, name);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `${name}水平溢出`).toBeLessThanOrEqual(0);
@@ -136,6 +136,8 @@ test('正式資料建置不含測試內容', async ({ page }) => {
   await expect(page.getByText('30 / 100')).toBeVisible();
   await expect(page.getByText('測試資料版')).toHaveCount(0);
   await expect(page.getByRole('navigation').getByText('測試')).toHaveCount(0);
+  await goTo(page, '戰鬥');
+  await expect(page.getByText('尚無正式地牢資料')).toBeVisible();
   await goTo(page, '商業');
   await expect(page.getByText('尚無正式商業行動資料')).toBeVisible();
   await goTo(page, '倉庫');
@@ -225,6 +227,7 @@ test('升階：經驗不足停用，確認後扣除一次並更新', async ({ pa
   await page.getByText('格芮絲').click();
   await page.getByRole('button', { name: '升階' }).click();
   await expect(page.getByText('力量 2 → 3')).toBeVisible();
+  await expect(page.getByText('每輪薪資 10 → 18')).toBeVisible();
   await page.getByRole('button', { name: '取消' }).click();
   await expect(page.getByText('100,000 / 1,000,000')).toBeVisible();
   await page.getByRole('button', { name: '升階' }).click();
@@ -326,4 +329,100 @@ test('商業：下一週期換人，滿倉時可確認捨棄產出', async ({ pa
   await page.getByRole('button', { name: '停止', exact: true }).click();
   await page.getByRole('button', { name: '捨棄並停止' }).click();
   await expect(page.getByText('閒置')).toBeVisible();
+});
+
+const dispatchParty = async (page: Page, dungeon: string) => {
+  await goTo(page, '戰鬥');
+  await page.getByLabel('地牢').selectOption(dungeon);
+  for (const name of [/格芮絲/, /艾伯特/, /萊利/]) await page.getByRole('button', { name }).click();
+};
+
+test('戰鬥：派遣前資訊、循環、離線結算、本輪後停止、撤退', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-01T00:00:00Z') });
+  await page.goto('/');
+  await demo(page, '金幣 +1,000');
+  await goTo(page, '戰鬥');
+  await expect(page.getByTestId('combat-ready')).toHaveText('請選擇地牢');
+  await expect(page.getByRole('button', { name: '派遣', exact: true })).toBeDisabled();
+  await dispatchParty(page, 'demo_dungeon');
+  await expect(page.getByText('測試綠史萊姆 → 測試藍史萊姆 → 測試狼')).toBeVisible();
+  await expect(page.getByTestId('combat-ready')).toContainText('每輪薪資 32 金幣');
+  await page.getByText('魔物數值').click();
+  await page.getByText('隊伍數值').click();
+  // 展開所有資訊後，內容仍不可超出面板。
+  const panel = (await page.locator('main .panel').first().boundingBox())!;
+  for (const inner of await page.locator('main .panel :is(select, button, input, .table-wrap):visible').all()) {
+    const box = (await inner.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
+  }
+  await page.getByLabel('消耗品 1').selectOption('healing_potion');
+  await expect(page.getByLabel(/生命門檻/)).toHaveValue('50');
+  await page.getByRole('button', { name: '派遣', exact: true }).click();
+  await expect(page.getByTestId('gold')).toHaveText('1,968 金幣');
+  await expect(page.getByTestId('combat-round')).toHaveText('第 1 輪');
+  await expect(page.getByRole('progressbar', { name: '測試綠史萊姆生命' })).toBeVisible();
+  await saved(page);
+
+  await page.clock.setSystemTime(new Date('2027-01-01T02:00:00Z'));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '離線結算' })).toBeVisible();
+  await expect(page.getByText(/戰鬥 \d+ 輪，通關 \d+/)).toBeVisible();
+  await page.getByRole('button', { name: '關閉' }).click();
+
+  await goTo(page, '戰鬥');
+  await page.getByRole('button', { name: '本輪完成後停止' }).click();
+  await page.clock.fastForward(180_000);
+  await expect(page.getByTestId('last-stop')).toContainText('依設定停止');
+  await expect(page.getByRole('button', { name: /格芮絲/ })).toHaveAttribute('aria-pressed', 'true'); // 保留上次配置
+
+  await page.getByRole('button', { name: '派遣', exact: true }).click();
+  await page.getByRole('button', { name: '撤退', exact: true }).click();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(page.getByTestId('combat-round')).toBeVisible();
+  await page.getByRole('button', { name: '撤退', exact: true }).click();
+  await page.getByRole('button', { name: '確認撤退' }).click();
+  await expect(page.getByTestId('last-stop')).toContainText('已撤退');
+  await expect(page.getByTestId('combat-totals')).toContainText('撤退 1');
+  await page.getByText('最近一輪').click();
+  await expect(page.locator('.battle-log')).toContainText('測試綠史萊姆出現');
+});
+
+test('戰鬥：超時失敗停止循環；時間倒退不影響戰鬥', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-01T00:00:00Z') });
+  await page.goto('/');
+  await dispatchParty(page, 'demo_special_dungeon_b');
+  await page.getByRole('button', { name: '派遣', exact: true }).click();
+  await page.clock.runFor(3000);
+  await saved(page);
+  await page.clock.setSystemTime(new Date('2026-12-31T00:00:00Z'));
+  await page.clock.runFor(2000);
+  await expect(page.getByText('裝置時間倒退了')).toBeVisible();
+  await page.getByRole('button', { name: '知道了' }).click();
+  await expect(page.getByTestId('combat-round')).toBeVisible();
+  await page.clock.fastForward(16_000);
+  await expect(page.getByTestId('last-stop')).toContainText('超過時間上限');
+});
+
+test('滿倉時戰利品進入暫存，可入庫或捨棄', async ({ page }) => {
+  await page.clock.install({ time: new Date('2027-01-01T00:00:00Z') });
+  await page.goto('/');
+  await goTo(page, '測試');
+  for (let i = 0; i < 20; i += 1) await page.getByRole('button', { name: '入庫一種新物品' }).click();
+  await page.getByLabel('物品').selectOption('healing_potion');
+  await page.getByLabel('數量').fill('1');
+  await page.getByRole('button', { name: '扣除' }).click();
+  await page.getByLabel('物品').selectOption('torch');
+  await page.getByRole('button', { name: '入庫', exact: true }).click();
+  await dispatchParty(page, 'demo_dungeon');
+  await page.getByLabel(/通關輪數/).fill('1');
+  await page.getByRole('button', { name: '派遣', exact: true }).click();
+  await page.clock.fastForward(180_000);
+  await expect(page.getByTestId('last-stop')).toContainText('已完成指定輪數');
+  const buffer = page.getByTestId('loot-buffer');
+  await expect(buffer).toContainText('治療藥水 ×5');
+  await page.getByRole('button', { name: '入庫治療藥水' }).click();
+  await expect(page.getByText('倉庫沒有空格可存放新種類')).toBeVisible();
+  await page.getByRole('button', { name: '捨棄治療藥水' }).click();
+  await page.getByRole('button', { name: '確認捨棄' }).click();
+  await expect(buffer.getByText('治療藥水')).toHaveCount(0);
 });

@@ -1,5 +1,6 @@
 import { commercialCrewLimit } from '../../domain/commercial';
 import type { CommercialActionDef, CommercialCrew } from '../../domain/types';
+import { artifactText } from '../combatText';
 import { useGame } from '../context';
 import { attributeText } from '../text';
 import { availableFor } from '../useAvailableCrew';
@@ -20,7 +21,7 @@ export function CrewPicker({
   const { state, content } = useGame();
   const limit = commercialCrewLimit(state, content.config);
   const artifactLimit = content.config.artifactSlotsPerAction;
-  const available = availableFor(state, slot);
+  const available = availableFor(state, content, slot);
   const { adventurerIds, artifactIds } = crew;
   const statOf = (id: string) => {
     const stage = state.adventurers[id]?.stage;
@@ -50,7 +51,7 @@ export function CrewPicker({
       {available.artifactIds.length > 0 && (
         <fieldset>
           <legend>
-            神器 {artifactIds.length}/{artifactLimit}（效果尚未定案，目前無作用）
+            商業神器 {artifactIds.length}/{artifactLimit}
           </legend>
           <div className="chips">
             {available.artifactIds.map((id) => (
@@ -65,6 +66,11 @@ export function CrewPicker({
               </button>
             ))}
           </div>
+          {artifactIds.map((id) => (
+            <p key={id} className="muted small">
+              {content.artifacts.get(id)?.name}：{artifactText(content, id)}
+            </p>
+          ))}
         </fieldset>
       )}
     </>

@@ -1,3 +1,4 @@
+import { refreshCollectionGp } from '../domain/collection';
 import { itemCount } from '../domain/warehouse';
 import { initializeTavern } from '../domain/tavern';
 import { ok, fail } from '../domain/types';
@@ -31,6 +32,10 @@ export interface AwaySummary {
   expWasted: number;
   /** 行動 id → 完成週期數 */
   cycles: Record<string, number>;
+  battles: number;
+  clears: number;
+  battleGold: number;
+  wages: number;
   /** 物品 id → 淨增減 */
   itemChanges: Record<string, number>;
 }
@@ -39,7 +44,7 @@ interface Settled {
   state: GameState;
   /** 不含逐週期結算事件，僅供畫面提示。 */
   events: GameEvent[];
-  clockBehindMs: number;
+  rolledBackMs: number;
   away: AwaySummary;
 }
 
@@ -59,11 +64,15 @@ function* settleInBatches(from: GameState, content: ContentPack, target: number)
     expGained: 0,
     expWasted: 0,
     cycles: {},
+    battles: 0,
+    clears: 0,
+    battleGold: 0,
+    wages: 0,
     itemChanges: {},
   };
   const events: GameEvent[] = [];
   for (;;) {
-    const { done, clockBehindMs } = advanceTo(tx, target, EVENTS_PER_BATCH);
+    const { done, rolledBackMs } = advanceTo(tx, target, EVENTS_PER_BATCH);
     for (const event of tx.events.splice(0)) {
       if (event.type !== 'commercialSettled') {
         events.push(event);
@@ -79,7 +88,14 @@ function* settleInBatches(from: GameState, content: ContentPack, target: number)
         const change = itemCount(tx.draft, id) - itemCount(from, id);
         if (change !== 0) away.itemChanges[id] = change;
       }
-      return { state: tx.draft, events, clockBehindMs, away };
+      const [then, now] = [from.combatRecord, tx.draft.combatRecord];
+      away.battles = now.attempts - then.attempts;
+      away.clears = now.clears - then.clears;
+      away.wages = now.total.wages - then.total.wages;
+      away.battleGold = now.total.gold - then.total.gold;
+      away.expGained += now.total.exp - then.total.exp;
+      away.expWasted += now.total.expWasted - then.total.expWasted;
+      return { state: tx.draft, events, rolledBackMs, away };
     }
     yield (tx.draft.lastSimulatedAt - from.lastSimulatedAt) / (target - from.lastSimulatedAt);
   }
@@ -89,8 +105,8 @@ export interface SessionSnapshot {
   phase: Phase;
   state: GameState | null;
   save: SaveStatus;
-  /** 裝置時間早於存檔已結算時間的差距；0 為正常。 */
-  clockBehindMs: number;
+  /** 最近一次裝置時間倒退的幅度；玩家關閉提示後歸零。 */
+  rolledBackMs: number;
   away: AwaySummary | null;
 }
 
@@ -115,7 +131,7 @@ export class GameSession {
     phase: { kind: 'booting' },
     state: null,
     save: { kind: 'saving' },
-    clockBehindMs: 0,
+    rolledBackMs: 0,
     away: null,
   };
   private readonly listeners = new Set<() => void>();
@@ -170,7 +186,11 @@ export class GameSession {
 
   /** 結算完成並寫入後才開放操作，重新整理也不會重複結算（§11.2、§12.3）。 */
   private async begin(loaded: GameState, backupPrevious: boolean): Promise<void> {
-    const ready = transact(loaded, this.content, (tx) => ok(initializeTavern(tx)));
+    const ready = transact(loaded, this.content, (tx) => {
+      refreshCollectionGp(tx);
+      initializeTavern(tx);
+      return ok(undefined);
+    });
     const settled = await this.settle(ready.ok ? ready.value.state : loaded);
     await this.write(settled.state, backupPrevious);
     this.commit(settled, { away: null });
@@ -187,9 +207,9 @@ export class GameSession {
     }
   }
 
-  private commit({ state, events, clockBehindMs, away }: Settled, patch: Partial<SessionSnapshot> = {}): void {
-    const showAway = away.to - away.from >= AWAY_SUMMARY_MS && Object.keys(away.cycles).length > 0;
-    this.update({ phase: { kind: 'running' }, state, clockBehindMs, ...patch, ...(showAway ? { away } : {}) });
+  private commit({ state, events, rolledBackMs, away }: Settled, patch: Partial<SessionSnapshot> = {}): void {
+    const showAway = away.to - away.from >= AWAY_SUMMARY_MS && (Object.keys(away.cycles).length > 0 || away.battles > 0);
+    this.update({ phase: { kind: 'running' }, state, ...(rolledBackMs > 0 ? { rolledBackMs } : {}), ...patch, ...(showAway ? { away } : {}) });
     this.emit(events);
   }
 
@@ -217,9 +237,10 @@ export class GameSession {
   tick(): void {
     const { state } = this.snapshot;
     if (!this.writable || !state) return;
-    const due = nextEventTime(state);
+    const due = nextEventTime(state, this.content);
     const now = this.deps.now();
-    if (due === null || due > now) return;
+    // 裝置時間倒退時也要處理，否則畫面會停住（X-5）。
+    if (now >= state.lastSimulatedAt && (due === null || due > now)) return;
     const step = settleInBatches(state, this.content, now).next();
     if (step.done) this.commit(step.value);
     else void this.sync();
@@ -227,6 +248,10 @@ export class GameSession {
 
   dismissAway(): void {
     this.update({ away: null });
+  }
+
+  dismissRollback(): void {
+    this.update({ rolledBackMs: 0 });
   }
 
   private emit(events: GameEvent[]): void {

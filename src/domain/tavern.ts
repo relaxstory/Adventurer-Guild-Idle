@@ -24,7 +24,7 @@ export function recruitCandidates(state: GameState, content: ContentPack, via: R
     (a): a is Recruitable =>
       a.recruit?.via === via &&
       !Object.hasOwn(state.adventurers, a.id) &&
-      meetsCondition(state, content.config, a.recruit.condition),
+      meetsCondition(state, a.recruit.condition),
   );
 }
 
@@ -34,7 +34,7 @@ function drawOffers(tx: Tx): void {
   const pool = recruitCandidates(draft, content, 'tavern');
   draft.tavern.offers = Array.from({ length: tavernCapacity(draft, content.config) }, () => {
     if (pool.length === 0) return null;
-    let roll = nextFloat(draft.rng) * pool.reduce((sum, a) => sum + a.recruit.weight, 0);
+    let roll = nextFloat(draft.rng.tavern) * pool.reduce((sum, a) => sum + a.recruit.weight, 0);
     let index = pool.findIndex((a) => (roll -= a.recruit.weight) < 0);
     if (index < 0) index = pool.length - 1; // 浮點累減的邊界保護
     return pool.splice(index, 1)[0]!.id;
@@ -66,12 +66,7 @@ function recruit(tx: Tx, adventurerId: string, via: RecruitDef['via']): Result {
 
 /** 從名單招募；欄位留空，其他欄位不變（§8.2）。 */
 export function recruitFromTavern(tx: Tx, adventurerId: string): Result {
-  const { offers } = tx.draft.tavern;
-  const index = offers.indexOf(adventurerId);
-  if (index < 0) return fail('not_offered');
-  const joined = recruit(tx, adventurerId, 'tavern');
-  if (joined.ok) offers[index] = null;
-  return joined;
+  return tx.draft.tavern.offers.includes(adventurerId) ? recruit(tx, adventurerId, 'tavern') : fail('not_offered');
 }
 
 /** 特殊冒險者達成條件後直接加入，不經酒館（§8.1）。 */

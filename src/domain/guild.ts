@@ -1,5 +1,5 @@
 import type { GameConfig } from './params';
-import type { Condition, GameState } from './types';
+import type { Condition, GameState, Tx } from './types';
 
 /** 各級的累積 GP 門檻，第 n 個元素對應 Lv.(n+2)（G-2）。 */
 export function guildThresholds(config: GameConfig): number[] {
@@ -14,19 +14,27 @@ export function guildThresholds(config: GameConfig): number[] {
   return thresholds;
 }
 
-/** 依累積總 GP 直接換算等級，因此一次跨越多個門檻也會得到正確結果（§7.2）。 */
-export const guildLevel = (gp: number, config: GameConfig): number =>
+/** GP 可直接達到的等級；一次跨越多個門檻也會得到正確結果。實際等級請讀 state.guildLevel（X-3）。 */
+export const levelForGp = (gp: number, config: GameConfig): number =>
   1 + guildThresholds(config).filter((needed) => gp >= needed).length;
 
-/** 下一級的累積 GP 門檻；已達最高級時為 null，GP 仍可繼續累積。 */
-export const nextLevelThreshold = (gp: number, config: GameConfig): number | null =>
-  guildThresholds(config).find((needed) => gp < needed) ?? null;
+/** 目前等級升級所需的累積 GP；已達最高級時為 null，GP 仍可繼續累積。 */
+export const nextLevelThreshold = (level: number, config: GameConfig): number | null =>
+  guildThresholds(config)[level - 1] ?? null;
 
-export function meetsCondition(state: GameState, config: GameConfig, condition: Condition | null): boolean {
+/** 依目前 GP 升級；只升不降（X-3）。 */
+export function raiseGuildLevel({ draft, content, events }: Tx): void {
+  const to = levelForGp(draft.guildGp, content.config);
+  if (to <= draft.guildLevel) return;
+  events.push({ type: 'guildLevelUp', from: draft.guildLevel, to });
+  draft.guildLevel = to;
+}
+
+export function meetsCondition(state: GameState, condition: Condition | null): boolean {
   if (condition === null) return true;
   switch (condition.type) {
     case 'guildLevel':
-      return guildLevel(state.guildGp, config) >= condition.level;
+      return state.guildLevel >= condition.level;
     case 'hasAdventurer':
       return Object.hasOwn(state.adventurers, condition.adventurerId);
     case 'dungeonCleared':
@@ -34,8 +42,8 @@ export function meetsCondition(state: GameState, config: GameConfig, condition: 
     case 'collected':
       return Object.hasOwn(state.collection, condition.nodeId);
     case 'all':
-      return condition.conditions.every((c) => meetsCondition(state, config, c));
+      return condition.conditions.every((c) => meetsCondition(state, c));
     case 'any':
-      return condition.conditions.some((c) => meetsCondition(state, config, c));
+      return condition.conditions.some((c) => meetsCondition(state, c));
   }
 }

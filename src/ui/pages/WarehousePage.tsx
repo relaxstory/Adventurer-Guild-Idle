@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import type { ItemTag } from '../../domain/types';
 import { warehouseCapacity, warehouseUsedSlots } from '../../domain/warehouse';
+import { LootPanel } from '../components/LootPanel';
 import { TradeForm } from '../components/TradeForm';
 import { WarehouseExpansion } from '../components/WarehouseExpansion';
+import { consumableText } from '../combatText';
 import { Glyph, Meter, Panel } from '../components/ui';
 import { useGame } from '../context';
 import { formatNumber, tagText } from '../text';
@@ -25,6 +27,7 @@ export function WarehousePage() {
         <Meter label="已使用格數" value={used} max={capacity} />
         <WarehouseExpansion />
       </Panel>
+      <LootPanel />
       <Panel title="物品">
         <div className="chips" role="group" aria-label="依標籤篩選">
           {filters.map((f) => (
@@ -48,6 +51,7 @@ export function WarehousePage() {
                     </span>
                     <span className="num">×{formatNumber(count)}</span>
                   </summary>
+                  {def?.consumable && <p className="muted small">戰鬥消耗品：{consumableText(content, def.consumable)}</p>}
                   {def && <TradeForm item={def} mode="sell" />}
                 </details>
               </li>

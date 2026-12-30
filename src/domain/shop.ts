@@ -1,4 +1,5 @@
 import { earnGold, spendGold } from './gold';
+import { matchesFilter } from './effects';
 import { meetsCondition } from './guild';
 import type { GameConfig } from './params';
 import { fail, ok } from './types';
@@ -27,15 +28,12 @@ export function activeShopSkills(state: GameState, content: ContentPack): readon
   return (stage && content.adventurers.get(state.shop.adventurerId)?.stages?.[stage].shopSkills) ?? [];
 }
 
-const appliesTo = (skill: ShopSkill, item: ItemDef): boolean =>
-  skill.filter === null || skill.filter.itemIds.includes(item.id) || skill.filter.tags.some((t) => item.tags.includes(t));
-
 /** 物品目前的單價；不可買、不可賣或價格未定案時為 null。 */
 export function shopPrices(state: GameState, content: ContentPack, item: ItemDef): { sell: number | null; buy: number | null } {
   if (item.baseSellPrice === null) return { sell: null, buy: null };
   const total = (kind: ShopSkill['kind']): number =>
     activeShopSkills(state, content)
-      .filter((s) => s.kind === kind && appliesTo(s, item))
+      .filter((s) => s.kind === kind && matchesFilter(s.filter, item))
       .reduce((sum, s) => sum + s.percent, 0);
   return {
     sell: item.sellable ? sellPriceAt(item.baseSellPrice, total('sellBonus'), content.config) : null,
@@ -66,7 +64,7 @@ export function buyItem(tx: Tx, { itemId, count, unitPrice }: Trade): Result {
   if (!item) return fail('unknown_id');
   const { buy } = shopPrices(draft, content, item);
   if (buy === null) return fail('not_buyable');
-  if (!meetsCondition(draft, content.config, item.buyCondition)) return fail('locked');
+  if (!meetsCondition(draft, item.buyCondition)) return fail('locked');
   if (buy !== unitPrice) return fail('price_changed');
   if (!isPositiveCount(count)) return fail('invalid_quantity');
   const paid = spendGold(tx, buy * count);

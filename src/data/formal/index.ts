@@ -33,6 +33,8 @@ export const formalContent: ContentPack = {
   items: new Map(),
   artifacts: new Map(),
   dungeons: new Map(),
+  monsterSpecies: new Map(),
+  monsters: new Map(),
   professions: new Map(),
   guildUpgrades,
   commercialActions: new Map(),

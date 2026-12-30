@@ -1,5 +1,4 @@
 import { spendGold } from './gold';
-import { guildLevel } from './guild';
 import type { GameConfig } from './params';
 import { fail, ok } from './types';
 import type { GuildUpgradeTrack, Result, Tx } from './types';
@@ -36,7 +35,7 @@ export function purchaseUpgrade(tx: Tx, track: GuildUpgradeTrack, targetTier: nu
   const step = def.steps[done];
   if (!step) return fail('max_tier');
   if (targetTier !== done + 1) return fail('stale_request');
-  if (guildLevel(draft.guildGp, content.config) < step.requiredLevel) return fail('guild_level_too_low');
+  if (draft.guildLevel < step.requiredLevel) return fail('guild_level_too_low');
   if (step.cost === null) return fail('not_configured');
   if (!hasItems(draft, step.cost.items)) return fail('insufficient_items');
   const paid = spendGold(tx, step.cost.gold);

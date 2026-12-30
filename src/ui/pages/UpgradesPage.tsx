@@ -1,4 +1,3 @@
-import { guildLevel } from '../../domain/guild';
 import type { GuildUpgradeDef, GuildUpgradeTrack } from '../../domain/types';
 import { upgradeEffects } from '../../domain/upgrades';
 import { hasItems } from '../../domain/warehouse';
@@ -17,14 +16,12 @@ const units: Record<GuildUpgradeTrack, string> = {
   expPool: ' EXP',
   shopStation: ' 人',
 };
-/** 戰鬥系統開放前購買不會有作用，需事先告知。 */
-const combatOnly: readonly GuildUpgradeTrack[] = ['combatParty', 'combatConsumables'];
 
 export function UpgradesPage() {
   const { state, content } = useGame();
   return (
     <>
-      <Panel title="公會擴建" aside={<span className="muted">公會 Lv.{guildLevel(state.guildGp, content.config)}</span>}>
+      <Panel title="公會擴建" aside={<span className="muted">公會 Lv.{state.guildLevel}</span>}>
         <p className="muted small">達到公會等級取得資格，支付後立即完成，不消耗 GP。</p>
         <ul className="cards" data-testid="upgrades">
           {[...content.guildUpgrades.values()].map((def) => (
@@ -62,7 +59,7 @@ function UpgradeRow({ def }: { def: GuildUpgradeDef }) {
       ? '成本尚未議定'
       : [cost.gold > 0 && `${formatNumber(cost.gold)} 金幣`, cost.items.length > 0 && stacksText(content, cost.items)].filter(Boolean).join('、') || '免費';
   const problem =
-    guildLevel(state.guildGp, content.config) < requiredLevel
+    state.guildLevel < requiredLevel
       ? `需公會 Lv.${requiredLevel}`
       : cost === null
         ? '尚未開放'
@@ -80,7 +77,6 @@ function UpgradeRow({ def }: { def: GuildUpgradeDef }) {
         </span>
         <span className="muted small block">
           Lv.{requiredLevel}・{costText}
-          {combatOnly.includes(def.id) && '・戰鬥開放後生效'}
         </span>
       </span>
       {problem ? (

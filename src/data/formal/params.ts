@@ -3,7 +3,7 @@ import type { ParamSet } from '../../domain/params';
 const HOUR_MS = 3_600_000;
 
 /**
- * 規格 V0.2 與「M2 規則修正暨 M3 開發交接」（spec 欄的 G／S／T／B／F 編號）的參數。
+ * 規格 V0.2 與「M2 規則修正暨 M3 開發交接」、「M4 戰鬥系統開發規格」（spec 欄的 G／S／T／B／F 編號）的參數。
  * 待決項目一律為 null，請勿在此填入測試值（測試值放 data/demo）。
  */
 export const formalParams: ParamSet = {
@@ -41,4 +41,18 @@ export const formalParams: ParamSet = {
   tavernRefreshCost: { value: 100, status: 'decided', spec: 'T-1', label: '酒館刷新基礎費' },
   tavernDiscountPercents: { value: [0, 20, 40, 60], status: 'decided', spec: 'T-2', label: '酒館刷新減免（%）' },
   tavernMinRefreshCost: { value: 1, status: 'decided', spec: 'T-2', label: '酒館刷新最低費用' },
+
+  combatDamagePerPoint: { value: 10, status: 'decided', spec: 'F-2', label: '每點傷害能力的傷害' },
+  combatDefensePerPoint: { value: 2, status: 'decided', spec: 'F-2', label: '每點防禦能力的防禦' },
+  combatSpeedPercentPerPoint: { value: 5, status: 'decided', spec: 'F-2', label: '每點攻速能力的加成（%）' },
+  combatCritPercentPerPoint: { value: 0.5, status: 'decided', spec: 'F-2', label: '每點爆擊能力的爆擊率（%）' },
+  combatRegenPerPoint: { value: 10, status: 'decided', spec: 'F-2', label: '每點回復能力的回復量' },
+  combatAttackIntervalMs: { value: 5000, status: 'decided', spec: 'F-2', label: '隊伍基礎攻擊間隔（毫秒）' },
+  combatBaseCritPercent: { value: 5, status: 'decided', spec: 'F-2', label: '基礎爆擊率（%）' },
+  combatCritDamagePercent: { value: 200, status: 'decided', spec: 'F-2', label: '基礎爆擊傷害（%）' },
+  combatRegenIntervalMs: { value: 5000, status: 'decided', spec: 'F-2', label: '生命回復間隔（毫秒）' },
+  combatDefenseConstant: { value: 100, status: 'provisional', spec: 'F-2i', label: '防禦常數 K' },
+  combatMinDamage: { value: 1, status: 'decided', spec: 'F-2r', label: '最低傷害' },
+  minSpeedPercent: { value: 10, status: 'engineering', spec: 'M4 §10', label: '減速後的最低速度（%）' },
+  battleLogLimit: { value: 1000, status: 'engineering', spec: 'M4 §10', label: '單輪戰鬥紀錄事件上限' },
 };

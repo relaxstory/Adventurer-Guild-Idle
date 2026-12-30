@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GameSession } from '../src/app/session';
-import type { ContentPack, GameState } from '../src/domain/types';
+import { recordDungeonClear } from '../src/domain/collection';
+import type { ContentPack, GameState, RngState } from '../src/domain/types';
 import { depositItem } from '../src/domain/warehouse';
 import { SaveError, parseSaveJson, readSaveFile, toSaveFile } from '../src/persistence/saveFile';
 import { RevisionConflictError, SaveRepository } from '../src/persistence/saveRepository';
@@ -59,22 +60,38 @@ describe('存檔檔案', () => {
     expect(codeOf(() => readSaveFile({ ...file, state: { gold: -1 } }, 'demo'))).toBe('invalid_state');
   });
 
-  it('v1 存檔可升級並保留進度', () => {
-    const { commercial: _c, shop: _s, tavern: _t, ...rest } = apply(newDemo(), (tx) => depositItem(tx, 'iron_ore', 7)).state;
+  /** 由目前狀態還原成舊版欄位，模擬真實舊存檔。 */
+  const toV3 = (state: GameState, rng: RngState = [11, 22, 33, 44]) => {
+    const { guildLevel: _l, combat: _c, combatSetup: _s, combatRecord: _r, ...rest } = structuredClone(state);
+    const commercial = rest.commercial.map((action) => {
+      if (action.phase.kind !== 'producing') return action;
+      const { outputBonus: _b, ...phase } = action.phase;
+      return { ...action, phase };
+    });
+    return { ...rest, commercial, rng };
+  };
+  const toV2 = (state: GameState) => {
+    const { shop: _s, tavern: _t, ...rest } = toV3(state);
     const { combatConsumables: _u, ...upgrades } = rest.upgrades;
-    const v1 = { ...rest, upgrades };
-    const file = { ...toSaveFile(newDemo(), 'demo', T0), schemaVersion: 1, state: v1 };
-    expect(readSaveFile(file, 'demo')).toMatchObject({ migratedFrom: 1, state: { ...v1, commercial: [], shop: null } });
+    return { ...rest, upgrades, commercial: rest.commercial.map(({ pending: _p, ...action }) => action) };
+  };
+  const oldFile = (schemaVersion: number, state: unknown) => ({ ...toSaveFile(newDemo(), 'demo', T0), schemaVersion, state });
+  const mining = () =>
+    apply(newDemo(), (tx) =>
+      runCommand(tx, { type: 'commercial/start', slot: 0, actionId: 'iron_mining', adventurerIds: ['grace'], artifactIds: [] }),
+    ).state;
+
+  it('v1 存檔可升級並保留進度', () => {
+    const { commercial: _c, ...v1 } = toV2(apply(newDemo(), (tx) => depositItem(tx, 'iron_ore', 7)).state);
+    expect(readSaveFile(oldFile(1, v1), 'demo')).toMatchObject({
+      migratedFrom: 1,
+      state: { warehouse: { iron_ore: 7 }, guildGp: 31, guildLevel: 1, commercial: [], shop: null, combat: null },
+    });
   });
 
   it('v2 存檔升級後保留進行中的週期，並補發一次免費酒館名單', async () => {
-    const running = apply(newDemo(), (tx) =>
-      runCommand(tx, { type: 'commercial/start', slot: 0, actionId: 'iron_mining', adventurerIds: ['grace'], artifactIds: [] }),
-    ).state;
-    const { shop: _s, tavern: _t, ...rest } = structuredClone(running);
-    const { combatConsumables: _u, ...upgrades } = rest.upgrades;
-    const commercial = rest.commercial.map(({ pending: _p, ...action }) => action);
-    const v2 = { ...toSaveFile(running, 'demo', T0), schemaVersion: 2, state: { ...rest, upgrades, commercial } };
+    const running = mining();
+    const v2 = oldFile(2, toV2(running));
     await repository.write('demo', v2 as never, 0);
     const session = await openSession();
     expect(stateOf(session).commercial).toEqual(running.commercial);
@@ -82,6 +99,18 @@ describe('存檔檔案', () => {
     expect(stateOf(session).tavern.offers).toHaveLength(3);
     expect((await repository.readBackup('demo'))?.file).toEqual(v2);
     expect(stateOf(await openSession()).tavern).toEqual(stateOf(session).tavern);
+  });
+
+  it('v3 → v4：保留週期、圖鑑、擴建與名單；等級由 GP 換算；亂數可重現且酒館接續原序列', () => {
+    const base = apply(mining(), (tx) => recordDungeonClear(tx, 'demo_special_dungeon_b')).state;
+    base.upgrades.commercialCrew = 1;
+    const read = () => readSaveFile(oldFile(3, toV3(base)), 'demo').state;
+    const state = read();
+    expect(state).toEqual(read());
+    expect(state).toMatchObject({ guildGp: 1530, guildLevel: 6, commercial: base.commercial, combat: null });
+    for (const key of ['collection', 'upgrades', 'tavern', 'adventurers', 'warehouse'] as const) expect(state[key]).toEqual(base[key]);
+    expect(state.rng.tavern).toEqual([11, 22, 33, 44]);
+    expect(new Set([state.rng.combat, state.rng.commercial, state.rng.tavern].map(String)).size).toBe(3);
   });
 
   it('依序執行 schema 遷移，缺少步驟則拒絕', () => {
@@ -112,7 +141,7 @@ describe('狀態驗證', () => {
     ['持有物品卻未登錄圖鑑', (s) => (s.warehouse.herb = 1)],
     ['階段與圖鑑不符', (s) => (s.adventurers.grace!.stage = 'L')],
     ['重複神器', (s) => (s.artifacts = ['a', 'a'])],
-    ['亂數狀態錯誤', (s) => (s.rng = [1, 2, 3] as never)],
+    ['亂數狀態錯誤', (s) => (s.rng.tavern = [1, 2, 3] as never)],
     ['不存在的階段', (s) => (s.adventurers.grace!.stage = 'S' as never)],
     ['缺少擴建欄位', (s) => (s.upgrades = {} as never)],
   ];
@@ -165,14 +194,14 @@ describe('遊戲執行階段', () => {
     expect(stateOf(await openSession()).gold).toBe(1020);
   });
 
-  it('重新開啟時結算時間並立即存檔；時鐘回撥不倒退', async () => {
+  it('重新開啟時結算時間並立即存檔；時鐘倒退時改用新基準（X-5）', async () => {
     await openSession();
     clock = T0 + 86_400_000;
     expect(stateOf(await openSession()).lastSimulatedAt).toBe(clock);
     clock = T0;
     const rolledBack = await openSession();
-    expect(stateOf(rolledBack).lastSimulatedAt).toBe(T0 + 86_400_000);
-    expect(rolledBack.getSnapshot().clockBehindMs).toBe(86_400_000);
+    expect(stateOf(rolledBack).lastSimulatedAt).toBe(T0);
+    expect(rolledBack.getSnapshot().rolledBackMs).toBe(86_400_000);
   });
 
   it('損毀或較新版本的存檔不會被覆寫，重置後保留為備份', async () => {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { commercialSlotCount, crewStatTotal, cycleDuration, stopOutcome } from '../../domain/commercial';
+import { commercialBonus, commercialSlotCount, crewStatTotal, cycleDuration, stopOutcome } from '../../domain/commercial';
 import { meetsCondition } from '../../domain/guild';
 import type { CommercialAction, CommercialActionDef, CommercialCrew } from '../../domain/types';
 import { hasItems } from '../../domain/warehouse';
@@ -184,13 +184,13 @@ function EmptySlot({ slot }: { slot: number }) {
     const candidate = content.commercialActions.get(id);
     if (!candidate) return null;
     if (state.commercial.some((a) => a.actionId === id)) return '進行中';
-    if (candidate.unlockCondition && !meetsCondition(state, config, candidate.unlockCondition)) {
+    if (candidate.unlockCondition && !meetsCondition(state, candidate.unlockCondition)) {
       return `需${conditionText(content, candidate.unlockCondition)}`;
     }
     return null;
   };
   const statTotal = def ? crewStatTotal(state, content, def, crew.adventurerIds) : null;
-  const duration = def && statTotal !== null ? cycleDuration(def, statTotal, config) : null;
+  const duration = def && statTotal !== null ? cycleDuration(def, statTotal, config, commercialBonus(content, crew.artifactIds, 'speed')) : null;
   const ready = def !== undefined && blockedReason(actionId) === null && crew.adventurerIds.length > 0 && duration !== null;
 
   return (

@@ -89,7 +89,7 @@ describe('公會擴建（G-4）', () => {
   });
 
   it('正式資料成本未議定，達等級仍不可購買', () => {
-    const state = { ...createNewGame(formalContent, T0, SEED), guildGp: 5000 };
+    const state = { ...createNewGame(formalContent, T0, SEED), guildLevel: 7 };
     for (const track of formalContent.guildUpgrades.keys()) {
       expect(run(state, { type: 'guild/upgrade', track, targetTier: 1 }, formalContent)).toMatchObject({ error: 'not_configured' });
     }
@@ -323,6 +323,12 @@ describe('酒館（T 系列）', () => {
     // Lv.1 時權重 a30、b10、c20、d20，首格機率應為 37.5%／12.5%／25%／25%
     expect(first.demo_adventurer_a! / 4000).toBeCloseTo(0.375, 1);
     expect(first.demo_adventurer_b! / 4000).toBeCloseTo(0.125, 1);
+  });
+
+  it('以其他途徑加入時，名單上的同一人改為空位，存檔仍有效', () => {
+    const id = newDemo().tavern.offers[1]!;
+    const state = must(newDemo(), { type: 'demo/joinAdventurer', adventurerId: id });
+    expect(state.tavern.offers[1]).toBeNull();
   });
 
   it('特殊冒險者達成條件後可直接加入，不進酒館', () => {
